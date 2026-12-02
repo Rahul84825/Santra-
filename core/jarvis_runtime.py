@@ -1280,6 +1280,26 @@ class JarvisRuntime:
             self._update_status("STANDBY", utterance_id)
             return
 
+        if os.name == "nt":
+            from core.input_box_drafts import InputBoxDrafts, parse_request
+            drafts = getattr(self, "_input_box_drafts", None)
+            if (drafts and drafts.pending) or parse_request(text):
+                if drafts is None:
+                    self._input_box_drafts = drafts = InputBoxDrafts()
+                try:
+                    message = drafts.handle(text)
+                except Exception:
+                    logger.exception("Input box draft failed")
+                    drafts.pending = None
+                    message = "I could not verify the input box. Please click it and repeat the draft."
+                if message:
+                    self.response_manager.conversation(message, speak=True)
+                    self._update_speech_text(message)
+                    self._update_status("STANDBY", utterance_id)
+                    if self._active_utterance_id == utterance_id:
+                        self._active_utterance_id = None
+                    return
+
         # 3. Multi-command clause splitting & Agentic multi-step planning
         chained_commands = self.normalizer.split_chained_commands(text)
         if len(chained_commands) > 1:
