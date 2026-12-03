@@ -175,12 +175,12 @@ class TypingCoordinator:
         if not self.active_session or not self.is_typing_active():
             return {"success": False, "reason": "not_active", "message": "Typing is not active."}
 
-        clean = raw_transcript.strip().lower()
+        clean = raw_transcript.strip().lower().rstrip(".!?")
 
         # 0. Safety command preservation: Stop, Cancel, Abort MUST NEVER be swallowed into text!
         SAFETY_STOP_COMMANDS = {
             "stop", "cancel", "abort", "halt", "terminate",
-            "stop typing", "stop dictation", "exit typing", "exit dictation",
+            "stop voice typing", "stop typing", "stop dictation", "exit typing", "exit dictation",
             "quit typing", "quit dictation", "close typing", "close dictation",
             "done typing", "finish typing", "cancel typing", "cancel dictation",
             "abort typing", "abort dictation", "stop now", "cancel that",
@@ -190,10 +190,10 @@ class TypingCoordinator:
             logger.info(f"[VOICE_TYPING] Safety stop command recognized: '{clean}'. Terminating typing session immediately.")
             return self.stop_typing()
 
-        if clean in ["pause typing", "pause dictation", "pause"]:
+        if clean in ["pause voice typing", "pause typing", "pause dictation", "pause"]:
             return self.pause_typing()
 
-        if clean in ["resume typing", "continue typing"]:
+        if clean in ["resume voice typing", "resume typing", "continue typing"]:
             return self.resume_typing()
 
         # Check for correction commands
@@ -201,6 +201,9 @@ class TypingCoordinator:
             "delete last", "undo", "replace last", "clear draft",
             "add comma", "new line", "no wait", "scratch that", "change that to"
         ]):
+            return self.handle_correction(raw_transcript)
+
+        if self.active_session.mode == TypingMode.CORRECTION:
             return self.handle_correction(raw_transcript)
 
         # Check for mode switches
@@ -289,10 +292,33 @@ class TypingCoordinator:
         if not self.active_session:
             return {"success": False, "message": "No active typing session."}
 
-        clean = command.strip().lower()
+        clean = command.strip().lower().rstrip(".!?")
+        session = self.active_session
+        if session.mode != TypingMode.DRAFT:
+            focus = session.initial_focus
+            if not focus or not self.detector.verify_focus_stable(focus.hwnd, focus.window_title) or self.detector.get_focus_info().is_password:
+                return {"success": False, "reason": "target_lost", "message": "Refocus the original text field to correct it."}
+
+        if clean in {"delete last word", "delete the last word"}:
+            if not session.segments:
+                return {"success": False, "message": "There are no dictated words to delete."}
+            segment = session.segments[-1]
+            if session.mode != TypingMode.DRAFT:
+                try:
+                    import pyautogui
+                    pyautogui.hotkey("ctrl", "backspace")
+                except Exception as exc:
+                    return {"success": False, "message": f"Could not delete the last word: {exc}"}
+            words = segment.formatted_text.split()
+            segment.formatted_text = " ".join(words[:-1])
+            if not segment.formatted_text:
+                session.segments.pop()
+            session.accumulated_draft = " ".join(s.formatted_text for s in session.segments)
+            return {"success": True, "message": "Deleted the last dictated word.", "draft": session.accumulated_draft}
 
         # 1. Undo last insertion or draft segment
-        if clean in ["undo", "undo typing", "undo last insertion", "undo that"]:
+        if clean in {"undo", "undo typing", "undo last insertion", "undo last sentence", "delete last sentence",
+                     "delete the last sentence", "remove last sentence", "undo that"}:
             if self.active_session.mode == TypingMode.DRAFT:
                 if self.active_session.segments:
                     popped = self.active_session.segments.pop()
@@ -302,13 +328,14 @@ class TypingCoordinator:
                     self.active_session.accumulated_draft = ""
                     return {"success": True, "message": "Draft is empty."}
 
+            if not session.segments:
+                return {"success": False, "message": "There is no dictated insertion to undo."}
             try:
                 import pyautogui
                 pyautogui.hotkey("ctrl", "z")
-                if self.active_session.segments:
-                    popped = self.active_session.segments.pop()
-                    return {"success": True, "message": f"Undid insertion: '{popped.formatted_text}'"}
-                return {"success": True, "message": "Undid last action."}
+                popped = session.segments.pop()
+                session.accumulated_draft = " ".join(s.formatted_text for s in session.segments)
+                return {"success": True, "message": f"Undid insertion: '{popped.formatted_text}'"}
             except Exception as e:
                 if "FailSafeException" in type(e).__name__:
                     logger.critical("[EMERGENCY_STOP] Fail-safe triggered during undo.")
@@ -318,6 +345,7 @@ class TypingCoordinator:
         # 2. Clear draft
         if clean in ["clear draft", "clear the draft", "delete draft"]:
             self.active_session.accumulated_draft = ""
+            self.active_session.segments.clear()
             return {"success": True, "message": "Draft cleared."}
 
         # 3. Add explicit punctuation
@@ -329,18 +357,6 @@ class TypingCoordinator:
             return self.inserter.insert_text(text="\n")
         if clean in ["add a new paragraph", "new paragraph"]:
             return self.inserter.insert_text(text="\n\n")
-
-        # 4. Delete last sentence
-        if clean in ["delete the last sentence", "delete last sentence", "remove last sentence"]:
-            try:
-                import pyautogui
-                # Standard undo on desktop text inputs
-                pyautogui.hotkey("ctrl", "z")
-                if self.active_session.segments:
-                    self.active_session.segments.pop()
-                return {"success": True, "message": "Deleted the last sentence."}
-            except Exception as e:
-                return {"success": False, "message": f"Could not delete last sentence: {e}"}
 
         # 5. Spoken replacement / Self-correction: e.g. "no wait, change that to Tuesday", "scratch that make it run.py"
         import re
@@ -379,15 +395,18 @@ class TypingCoordinator:
                 try:
                     import pyautogui
                     pyautogui.hotkey("ctrl", "z")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    return {"success": False, "message": f"Could not undo the previous insertion: {exc}"}
                 if self.active_session.segments:
                     self.active_session.segments.pop()
-                self.inserter.insert_text(
+                self.active_session.accumulated_draft = " ".join(s.formatted_text for s in self.active_session.segments)
+                inserted = self.inserter.insert_text(
                     text=formatted_repl,
                     focus_info=self.active_session.current_focus,
                     expected_hwnd=self.active_session.initial_focus.hwnd if self.active_session.initial_focus else 0
                 )
+                if not inserted.get("success"):
+                    return inserted
                 self.active_session.segments.append(DictationSegment(
                     segment_id=f"seg-{uuid.uuid4().hex[:6]}",
                     raw_transcript=replacement_raw,
@@ -395,6 +414,7 @@ class TypingCoordinator:
                     mode=self.active_session.mode,
                     inserted=True
                 ))
+                self.active_session.accumulated_draft = " ".join(s.formatted_text for s in self.active_session.segments)
                 return {"success": True, "corrected": True, "inserted": True, "text": formatted_repl, "message": f"Corrected to: '{formatted_repl}'"}
 
         return {"success": False, "message": f"Unrecognized correction command: '{command}'"}

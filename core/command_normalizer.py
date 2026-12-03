@@ -87,7 +87,7 @@ class CommandNormalizer:
             # System power & lock actions
             (r"\bput\s+(my|the)?\s*(pc|computer|laptop)\s+on\s+lock\b", "lock computer"),
             (r"\b(?:make|send|put)\s+(?:my|the)?\s*(?:pc|computer|laptop|system|machine)\s+(?:to|into)?\s*sleep(?:\s+mode)?\b", "sleep computer"),
-            (r"\b(?:enter|start)\s+sleep(?:\s+mode)?\b", "sleep computer"),
+            (r"^(?:enter|start)\s+sleep(?:\s+mode)?$", "sleep mode"),
             (r"\b(lock)\s+(my|the)?\s*(pc|computer|screen|system|workstation)\b", "lock computer"),
             (r"\b(sleep)\s+(my|the)?\s*(pc|computer|system)\b", "sleep computer"),
             (r"\bput\s+(my|the)?\s*(pc|computer|laptop)\s+to\s+sleep\b", "sleep computer"),

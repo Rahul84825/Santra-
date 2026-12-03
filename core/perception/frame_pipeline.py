@@ -4,11 +4,15 @@ Maintains a rolling ring buffer of recent frames in RAM (never touching disk),
 supporting instantaneous snapshot retrieval and multi-frame contact sheet synthesis.
 """
 
+from __future__ import annotations
 import time
 import threading
 from collections import deque
 from typing import Optional, List, Tuple
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 class RollingFrameBuffer:
     """In-memory rolling ring buffer of timestamped camera frames."""

@@ -45,13 +45,19 @@ class ProjectRegistry:
             logger.error(f"[PROJECT_REGISTRY_ERROR] Error saving projects.json: {e}")
 
     def get_project_path(self, alias_or_name: str) -> Optional[str]:
-        """Looks up project filesystem path by alias or name."""
+        """Looks up project filesystem path by alias or name, resolving relative paths portably."""
         if not alias_or_name:
             return None
         key = alias_or_name.lower().strip()
         path_str = self.projects.get(key)
-        if path_str and os.path.exists(path_str):
-            return path_str
+        if path_str:
+            p = Path(path_str)
+            if not p.is_absolute():
+                p = (BASE_DIR / p).resolve()
+            elif ("desktop/jarvis" in str(p).replace("\\", "/").lower() or "c:/users/activ" in str(p).replace("\\", "/").lower()) and not p.exists():
+                p = BASE_DIR
+            if p.exists():
+                return str(p)
         return None
 
     def register_project(self, alias: str, path: str):

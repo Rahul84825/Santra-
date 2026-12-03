@@ -3,7 +3,10 @@
 import sys
 import time
 import logging
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 from abc import ABC, abstractmethod
 from typing import Optional, List, Dict, Any, Tuple
 

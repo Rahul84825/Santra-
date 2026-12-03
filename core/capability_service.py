@@ -61,8 +61,8 @@ class CapabilityService:
     def provider_manager(self):
         if self._provider_manager is None:
             try:
-                from core.ai.provider_manager import provider_manager
-                self._provider_manager = provider_manager
+                from core.ai.provider_settings import provider_settings_manager
+                self._provider_manager = provider_settings_manager
             except Exception:
                 self._provider_manager = None
         return self._provider_manager
@@ -98,7 +98,7 @@ class CapabilityService:
         configured_providers = []
         if self.provider_manager:
             try:
-                configured_providers = self.provider_manager.get_available_providers()
+                configured_providers = [p.provider_id for p in self.provider_manager.get_eligible_providers("text") if p.provider_id != "ollama"]
             except Exception:
                 pass
 

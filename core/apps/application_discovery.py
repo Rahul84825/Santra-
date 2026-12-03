@@ -580,6 +580,7 @@ class ApplicationDiscovery:
         """Discovers games and specialized launchers with structured launch arguments."""
         try:
             riot_installs = Path(os.environ.get("ProgramData", "C:/ProgramData")) / "Riot Games" / "RiotClientInstalls.json"
+            rc_exe = None
             if riot_installs.exists():
                 with open(riot_installs, "r", encoding="utf-8") as f:
                     rdata = json.load(f)
@@ -591,7 +592,7 @@ class ApplicationDiscovery:
                             break
             if not rc_exe or not Path(rc_exe).exists():
                 for cand_p in [
-                    Path(os.environ.get("USERPROFILE", "C:/Users/activ")) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",
+                    Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",
                     Path("C:/Riot Games/Riot Client/RiotClientServices.exe"),
                     Path("D:/Riot Games/Riot Client/RiotClientServices.exe"),
                     Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",

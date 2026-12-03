@@ -9,6 +9,7 @@ import json
 import socket
 import struct
 import base64
+import hashlib
 import logging
 import urllib.request
 import urllib.parse
@@ -213,7 +214,15 @@ class CDPClient:
                 if not chunk:
                     break
                 resp_header += chunk
-            if b"101 Switching Protocols" not in resp_header:
+            lines = resp_header.split(b"\r\n")
+            status = lines[0].split()
+            accept_key = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest())
+            headers = {}
+            for line in lines[1:]:
+                name, sep, value = line.partition(b":")
+                if sep:
+                    headers[name.strip().lower()] = value.strip()
+            if len(status) < 2 or status[1] != b"101" or headers.get(b"sec-websocket-accept") != accept_key:
                 return {"success": False, "error": "WebSocket handshake failed"}
 
             # 2. Build payload and masked frame
@@ -233,30 +242,38 @@ class CDPClient:
             masked = bytes([b ^ mask[i % 4] for i, b in enumerate(payload)])
             sock.sendall(header + masked)
 
-            # 3. Read response frame
-            data = sock.recv(4096)
-            if len(data) >= 2:
-                b2 = data[1]
-                is_m = bool(b2 & 0x80)
-                l = b2 & 0x7F
-                off = 2
-                if l == 126:
-                    l = struct.unpack("!H", data[off:off+2])[0]
-                    off += 2
-                elif l == 127:
-                    l = struct.unpack("!Q", data[off:off+8])[0]
-                    off += 8
-                if is_m:
-                    m = data[off:off+4]
-                    off += 4
-                    raw_p = bytes([b ^ m[i % 4] for i, b in enumerate(data[off:off+l])])
-                else:
-                    raw_p = data[off:off+l]
+            # A TCP read may cover only part of a WebSocket frame.
+            def read_exact(count):
+                data = bytearray()
+                while len(data) < count:
+                    chunk = sock.recv(min(65536, count - len(data)))
+                    if not chunk:
+                        raise ConnectionError("Browser closed the WebSocket before returning the result.")
+                    data.extend(chunk)
+                return data
 
-                res = json.loads(raw_p.decode("utf-8", errors="replace"))
-                val = res.get("result", {}).get("result", {}).get("value")
-                return {"success": True, "value": val}
-            return {"success": False, "error": "Empty WebSocket response frame"}
+            payload = bytearray()
+            while True:
+                first, second = read_exact(2)
+                opcode = first & 0x0F
+                length = second & 0x7F
+                if length == 126:
+                    length = struct.unpack("!H", read_exact(2))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", read_exact(8))[0]
+                if length + len(payload) > 8 * 1024 * 1024:
+                    return {"success": False, "error": "Browser response exceeded the inspection limit."}
+                if second & 0x80 or opcode not in (0, 1):
+                    return {"success": False, "error": "Unexpected browser WebSocket frame."}
+                payload.extend(read_exact(length))
+                if first & 0x80:
+                    break
+
+            response = json.loads(payload)
+            result = response.get("result", {})
+            if response.get("id") != 1 or "error" in response or "exceptionDetails" in result:
+                return {"success": False, "error": "The browser could not evaluate the requested expression."}
+            return {"success": True, "value": result.get("result", {}).get("value")}
         except Exception as e:
             logger.debug(f"[CDP] Script evaluation over WebSocket error: {e}")
             return {"success": False, "error": str(e)}

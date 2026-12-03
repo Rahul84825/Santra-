@@ -3,12 +3,16 @@ Camera Device Abstraction & Hardware Drivers for Jarvis Perception.
 Supports physical camera capture via OpenCV with synthetic Mock fallback.
 """
 
+from __future__ import annotations
 import abc
 import os
 import sys
 import time
 import logging
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from typing import Optional, Tuple, Dict, Any, List
 
 from core.perception.perception_events import CameraDeviceInfo

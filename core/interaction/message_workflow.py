@@ -60,7 +60,7 @@ class MessageWorkflowManager:
 
     # Explicit send approval triggers
     EXPLICIT_APPROVALS = {
-        "yes send it", "send it", "send", "submit", "go ahead and send",
+        "approve sending the message", "yes send it", "send it", "send", "submit", "go ahead and send",
         "yes please send", "go ahead", "send the message", "send this message",
         "yes please", "yes", "please send", "submit it"
     }
@@ -75,7 +75,7 @@ class MessageWorkflowManager:
     EXPLICIT_REJECTIONS = {
         "don't send", "dont send", "leave it", "only type", "wait", "cancel",
         "no", "don't send it", "dont send it", "leave it there", "do not send",
-        "just leave it", "keep it as draft", "keep as draft", "stop"
+        "cancel message draft", "cancel the message draft", "just leave it", "keep it as draft", "keep as draft", "stop"
     }
 
     def __init__(self, context_service=None, entry_service=None, draft_ttl_seconds: float = 180.0):
@@ -157,13 +157,6 @@ class MessageWorkflowManager:
         self.target_app = resolved_app.lower()
         self.target_window = ctx.window_title
 
-        # Register pending approval record
-        approval = self.create_draft(
-            target_app=self.target_app,
-            content=clean_text,
-            context={"destination": destination, "window_title": self.target_window}
-        )
-
         # 2. Insert draft safely (WITHOUT submitting)
         self.state = MessageWorkflowState.DRAFT_READY
         insert_res = self.entry_service.enter_text(
@@ -176,6 +169,17 @@ class MessageWorkflowManager:
         if not insert_res.get("success"):
             self.state = MessageWorkflowState.ERROR
             return insert_res
+
+        if insert_res.get("requires_focus") or insert_res.get("requires_clarification"):
+            pending = dict(insert_res["pending_intent"], prepare_message=True, target_app=target_app)
+            return {**insert_res, "pending_intent": pending}
+
+        # Register pending approval record
+        approval = self.create_draft(
+            target_app=self.target_app,
+            content=clean_text,
+            context={"destination": destination, "window_title": self.target_window}
+        )
 
         # 3. Transition to AWAITING_SEND_APPROVAL
         self.state = MessageWorkflowState.AWAITING_SEND_APPROVAL

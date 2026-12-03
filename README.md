@@ -55,11 +55,12 @@ SANTRA combines three distinct intelligence layers to maximize speed, reliabilit
 ### Installation
 ```bash
 # Clone the repository
-git clone https://github.com/Rahul84825/Jarvis_.git
-cd jarvis
+git clone https://github.com/Rahul84825/Santra-.git
+cd Santra-
 
-# Install required Python dependencies
-pip install -r requirements.txt
+# Create the project environment (Windows PowerShell)
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
 ### Configuration
@@ -67,7 +68,7 @@ Configure your environment in `.env` or open the in-app AI settings panel (`Ctrl
 ```env
 # Cloud AI Provider (NVIDIA Nemotron)
 NVIDIA_API_KEY=nvapi-your-key-here
-NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
+NVIDIA_MODEL=nvidia/nemotron-3.5-bolt-e4b
 
 # Speech & Voice Settings
 WAKEWORD_ENGINE=faster_whisper
@@ -111,34 +112,34 @@ python main.py --headless
 
 ## 5. DOCUMENTATION DIRECTORY
 
-- **[SANTRA_STAGE3_ACCEPTANCE_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE3_ACCEPTANCE_REPORT.md):** Final Stage 3 Acceptance and Production Readiness Report.
-- **[SANTRA_STAGE3_RUNTIME_VALIDATION.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE3_RUNTIME_VALIDATION.md):** Stage 3 NVIDIA Nemotron Runtime Reliability and Failure Injection Audit (15/15 scenarios).
-- **[SANTRA_STAGE3_PRODUCT_RESEARCH.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE3_PRODUCT_RESEARCH.md):** Real-world product intelligence, price lineage, and trade-off verification report.
-- **[SANTRA_STAGE3_CITATION_QUALITY.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE3_CITATION_QUALITY.md):** Citation quality, contradiction detection, and bracket reference validation.
-- **[SANTRA_STAGE3_DOCUMENT_UNDERSTANDING.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE3_DOCUMENT_UNDERSTANDING.md):** Windows 11 zero-dependency local offline OCR and document deduplication report.
-- **[SANTRA_STAGE3_CONVERSATION_TESTS.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE3_CONVERSATION_TESTS.md):** Multi-turn conversational continuity across intervening local OS commands.
-- **[SANTRA_STAGE4_FINAL_ACCEPTANCE_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE4_FINAL_ACCEPTANCE_REPORT.md):** Stage 4 Production Verification, Real-World Reliability & Acceptance (61/61 tests PASS, 100-cycle soak test).
-- **[SANTRA_STAGE4_SOAK_TEST_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE4_SOAK_TEST_REPORT.md):** Stage 4 Soak & Concurrency Report (Zero thread/memory leaks, sub-50ms latency).
-- **[SANTRA_STAGE4_SECURITY_AUDIT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE4_SECURITY_AUDIT.md):** Stage 4 SSRF numeric IP exploit defense and prompt injection sanitization.
-- **[SANTRA_STAGE4_NVIDIA_RUNTIME_AUDIT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE4_NVIDIA_RUNTIME_AUDIT.md):** Stage 4 Nemotron runtime timeout clamping and barge-in socket teardown.
-- **[SANTRA_RESEARCH_ARCHITECTURE.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RESEARCH_ARCHITECTURE.md):** Architecture of the Universal Research, Live Knowledge & Intelligence Engine.
-- **[SANTRA_RESEARCH_BASELINE_AUDIT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RESEARCH_BASELINE_AUDIT.md):** Initial capability audit and reuse assessment of search/browser tools.
-- **[SANTRA_SOURCE_REGISTRY.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_SOURCE_REGISTRY.md):** Directory of 100+ domains with authority weights and Indian regional relevance.
-- **[SANTRA_EVIDENCE_VERIFICATION.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_EVIDENCE_VERIFICATION.md):** Evidence extraction, contradiction detection, and citation standards.
-- **[SANTRA_RESEARCH_MEMORY.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RESEARCH_MEMORY.md):** SQLite database schema and domain-specific freshness TTL policies.
-- **[SANTRA_RESEARCH_SECURITY.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RESEARCH_SECURITY.md):** SSRF protection, prompt injection defenses, and shopping permissions.
-- **[SANTRA_RESEARCH_TEST_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RESEARCH_TEST_REPORT.md):** Comprehensive test results (75/75 passing automated regression tests).
-- **[SANTRA_RESEARCH_IMPLEMENTATION_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RESEARCH_IMPLEMENTATION_REPORT.md):** Final engineering implementation and deployment report.
-- **[SANTRA_CRITICAL_INCIDENT_ROOT_CAUSE.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_CRITICAL_INCIDENT_ROOT_CAUSE.md):** Forensic audit of WAITING_FOR_NVIDIA freeze, configuration overwrite, and cancellation bugs.
-- **[SANTRA_PROVIDER_CONFIGURATION_AUDIT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_PROVIDER_CONFIGURATION_AUDIT.md):** Authoritative audit of AI provider hierarchy, runtime diagnostics, and security.
-- **[SANTRA_RUNTIME_CANCELLATION_AUDIT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_RUNTIME_CANCELLATION_AUDIT.md):** Audit of cooperative task cancellation, TTS flag decoupling, and UI state cleanup.
-- **[SANTRA_INCIDENT_REPAIR_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_INCIDENT_REPAIR_REPORT.md):** Engineering repair report, benchmarks, and verification evidence.
-- **[SANTRA_REGRESSION_TEST_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_REGRESSION_TEST_REPORT.md):** Automated regression test results (54/54 passing tests).
-- **[SANTRA_STAGE_2_IMPLEMENTATION_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE_2_IMPLEMENTATION_REPORT.md):** Stage 2 report: Unified Intelligence Routing, Command Execution & Conversational Reliability.
-- **[SANTRA_ARCHITECTURE.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_ARCHITECTURE.md):** Complete architectural specification, state machine, and perception models.
-- **[SANTRA_STAGE_1_AUDIT_REPORT.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE_1_AUDIT_REPORT.md):** Comprehensive Stage 1 audit report covering routing, memory, and telemetry.
-- **[BACKLOG.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/BACKLOG.md):** Active engineering backlog and future implementation roadmap.
-- **[CHANGELOG.md](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/CHANGELOG.md):** Version history, bugfixes, and release candidate milestones.
+- **[SANTRA_STAGE3_ACCEPTANCE_REPORT.md](SANTRA_STAGE3_ACCEPTANCE_REPORT.md):** Final Stage 3 Acceptance and Production Readiness Report.
+- **[SANTRA_STAGE3_RUNTIME_VALIDATION.md](SANTRA_STAGE3_RUNTIME_VALIDATION.md):** Stage 3 NVIDIA Nemotron Runtime Reliability and Failure Injection Audit (15/15 scenarios).
+- **[SANTRA_STAGE3_PRODUCT_RESEARCH.md](SANTRA_STAGE3_PRODUCT_RESEARCH.md):** Real-world product intelligence, price lineage, and trade-off verification report.
+- **[SANTRA_STAGE3_CITATION_QUALITY.md](SANTRA_STAGE3_CITATION_QUALITY.md):** Citation quality, contradiction detection, and bracket reference validation.
+- **[SANTRA_STAGE3_DOCUMENT_UNDERSTANDING.md](SANTRA_STAGE3_DOCUMENT_UNDERSTANDING.md):** Windows 11 zero-dependency local offline OCR and document deduplication report.
+- **[SANTRA_STAGE3_CONVERSATION_TESTS.md](SANTRA_STAGE3_CONVERSATION_TESTS.md):** Multi-turn conversational continuity across intervening local OS commands.
+- **[SANTRA_STAGE4_FINAL_ACCEPTANCE_REPORT.md](SANTRA_STAGE4_FINAL_ACCEPTANCE_REPORT.md):** Stage 4 Production Verification, Real-World Reliability & Acceptance (61/61 tests PASS, 100-cycle soak test).
+- **[SANTRA_STAGE4_SOAK_TEST_REPORT.md](SANTRA_STAGE4_SOAK_TEST_REPORT.md):** Stage 4 Soak & Concurrency Report (Zero thread/memory leaks, sub-50ms latency).
+- **[SANTRA_STAGE4_SECURITY_AUDIT.md](SANTRA_STAGE4_SECURITY_AUDIT.md):** Stage 4 SSRF numeric IP exploit defense and prompt injection sanitization.
+- **[SANTRA_STAGE4_NVIDIA_RUNTIME_AUDIT.md](SANTRA_STAGE4_NVIDIA_RUNTIME_AUDIT.md):** Stage 4 Nemotron runtime timeout clamping and barge-in socket teardown.
+- **[SANTRA_RESEARCH_ARCHITECTURE.md](SANTRA_RESEARCH_ARCHITECTURE.md):** Architecture of the Universal Research, Live Knowledge & Intelligence Engine.
+- **[SANTRA_RESEARCH_BASELINE_AUDIT.md](SANTRA_RESEARCH_BASELINE_AUDIT.md):** Initial capability audit and reuse assessment of search/browser tools.
+- **[SANTRA_SOURCE_REGISTRY.md](SANTRA_SOURCE_REGISTRY.md):** Directory of 100+ domains with authority weights and Indian regional relevance.
+- **[SANTRA_EVIDENCE_VERIFICATION.md](SANTRA_EVIDENCE_VERIFICATION.md):** Evidence extraction, contradiction detection, and citation standards.
+- **[SANTRA_RESEARCH_MEMORY.md](SANTRA_RESEARCH_MEMORY.md):** SQLite database schema and domain-specific freshness TTL policies.
+- **[SANTRA_RESEARCH_SECURITY.md](SANTRA_RESEARCH_SECURITY.md):** SSRF protection, prompt injection defenses, and shopping permissions.
+- **[SANTRA_RESEARCH_TEST_REPORT.md](SANTRA_RESEARCH_TEST_REPORT.md):** Comprehensive test results (75/75 passing automated regression tests).
+- **[SANTRA_RESEARCH_IMPLEMENTATION_REPORT.md](SANTRA_RESEARCH_IMPLEMENTATION_REPORT.md):** Final engineering implementation and deployment report.
+- **[SANTRA_CRITICAL_INCIDENT_ROOT_CAUSE.md](SANTRA_CRITICAL_INCIDENT_ROOT_CAUSE.md):** Forensic audit of WAITING_FOR_NVIDIA freeze, configuration overwrite, and cancellation bugs.
+- **[SANTRA_PROVIDER_CONFIGURATION_AUDIT.md](SANTRA_PROVIDER_CONFIGURATION_AUDIT.md):** Authoritative audit of AI provider hierarchy, runtime diagnostics, and security.
+- **[SANTRA_RUNTIME_CANCELLATION_AUDIT.md](SANTRA_RUNTIME_CANCELLATION_AUDIT.md):** Audit of cooperative task cancellation, TTS flag decoupling, and UI state cleanup.
+- **[SANTRA_INCIDENT_REPAIR_REPORT.md](SANTRA_INCIDENT_REPAIR_REPORT.md):** Engineering repair report, benchmarks, and verification evidence.
+- **[SANTRA_REGRESSION_TEST_REPORT.md](SANTRA_REGRESSION_TEST_REPORT.md):** Automated regression test results (54/54 passing tests).
+- **[SANTRA_STAGE_2_IMPLEMENTATION_REPORT.md](SANTRA_STAGE_2_IMPLEMENTATION_REPORT.md):** Stage 2 report: Unified Intelligence Routing, Command Execution & Conversational Reliability.
+- **[SANTRA_ARCHITECTURE.md](SANTRA_ARCHITECTURE.md):** Complete architectural specification, state machine, and perception models.
+- **[SANTRA_STAGE_1_AUDIT_REPORT.md](SANTRA_STAGE_1_AUDIT_REPORT.md):** Comprehensive Stage 1 audit report covering routing, memory, and telemetry.
+- **[BACKLOG.md](BACKLOG.md):** Active engineering backlog and future implementation roadmap.
+- **[CHANGELOG.md](CHANGELOG.md):** Version history, bugfixes, and release candidate milestones.
 
 ---
 

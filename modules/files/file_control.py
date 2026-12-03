@@ -78,3 +78,26 @@ def search_files(query: str) -> list:
             logger.debug(f"Search warning in directory {sdir}: {e}")
 
     return matches
+
+
+def open_text_document(text_content: str, filesystem_mgr=None) -> dict:
+    """Write literal text to a unique document and open it in the editor."""
+    import os
+    import subprocess
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(mode="w", prefix="santra_", suffix=".txt", encoding="utf-8", delete=False) as document:
+        document.write(text_content)
+        path = document.name
+    try:
+        if os.name == "nt":
+            subprocess.Popen(["notepad.exe", path])
+        elif filesystem_mgr:
+            result = filesystem_mgr.open_file(path)
+            if not result.get("success"):
+                return {**result, "file_path": path}
+        else:
+            return {"success": False, "message": f"Document saved at {path}. No editor is available.", "file_path": path}
+    except OSError as exc:
+        return {"success": False, "message": f"Document saved at {path}. Could not open the editor: {exc}", "file_path": path}
+    return {"success": True, "message": "Opened the prepared document in the text editor.", "file_path": path}

@@ -10,7 +10,10 @@ import time
 import logging
 import threading
 from typing import Callable, Dict, Optional, Any, Set
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 logger = logging.getLogger("Santra.Evolution.ResourceGuard")
 

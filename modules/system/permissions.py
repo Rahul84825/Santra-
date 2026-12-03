@@ -72,7 +72,7 @@ def get_action_risk_level(intent: str, action: str = None) -> str:
         return RiskLevel.LOW
 
     if intent == "spotify_control":
-        if action in ["delete_playlist", "unfollow_playlist", "replace_tracks", "clear_playlist"]:
+        if action in ["delete_playlist", "unfollow_playlist", "replace_tracks", "replace_playlist", "clear_playlist"]:
             return RiskLevel.HIGH
         elif action in ["create_playlist", "rename_playlist", "add_track", "add_tracks_by_artist", "remove_track", "reorder_track", "cleanup_duplicates"]:
             return RiskLevel.MEDIUM

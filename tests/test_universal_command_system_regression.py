@@ -181,7 +181,10 @@ class TestUniversalCommandSystemRegression(unittest.TestCase):
             )
 
         # CDP page inspection when CDP is offline
-        with patch.object(self.executor.browser_mgr.cdp, "is_available", return_value=False):
+        with patch.object(self.executor.browser_mgr.cdp, "get_endpoint_diagnostics", return_value={
+            "cdp_available": False, "chrome_running": True, "port_conflict": False,
+            "status": "chrome_running_no_cdp", "guidance": "Chrome debugging is offline."
+        }):
             res_inspect = self.executor.browser_mgr.inspect_page()
             self.assertFalse(res_inspect["success"])
             self.assertIn("--remote-debugging-port=9222", res_inspect["message"])

@@ -217,7 +217,7 @@ class TextEntryService:
         target_name = target.name if target else "active field"
 
         # If action is search_in_app and submit is requested, press Enter
-        if action == "search_in_app" or submit:
+        if action == "search_in_app" and submit:
             try:
                 import pyautogui
                 time.sleep(0.05)
@@ -229,7 +229,7 @@ class TextEntryService:
                     "message": f"Searched for '{text}' in {target_name}."
                 }
             except Exception as e:
-                logger.debug(f"Search submit enter key failed: {e}")
+                return {"success": False, "action_executed": "text_inserted", "message": f"Entered the search text, but submitting it failed: {e}"}
 
         # CRITICAL SAFETY BOUNDARY: Distinguish text entry from sending
         # Text entry does NOT automatically submit or send!

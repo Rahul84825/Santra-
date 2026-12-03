@@ -1,0 +1,27 @@
+# ============================================================
+# SANTRA OPTIONAL & ACCELERATION DEPENDENCIES
+# Install for GPU acceleration, deep document parsing & computer vision:
+#   pip install -r requirements-optional.txt
+# ============================================================
+
+# PyTorch (For CUDA GPU acceleration on NVIDIA RTX 3050)
+torch>=2.2.0
+
+# Scientific Computing & Semantic Caching
+scipy>=1.11.0
+scikit-learn>=1.3.0
+
+# Deep Document & PDF Intelligence
+PyMuPDF>=1.23.0
+pypdf>=3.17.0
+
+# Offline OCR Engine Fallback (Native Windows 11 uses Windows.Media.Ocr)
+pytesseract>=0.3.10
+
+# Computer Vision & Hand Perception (Optional)
+opencv-python>=4.8.0
+mediapipe>=0.10.0
+
+# Alternative Wake-Word Engines
+openwakeword>=0.5.1
+pvporcupine>=3.0.0

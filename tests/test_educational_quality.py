@@ -55,7 +55,8 @@ class TestEducationalAnswerQuality(unittest.TestCase):
 
     def test_provider_failure_returns_actionable_error_not_generic_acknowledgement(self):
         """When AI providers return empty or fail, system must report actionable diagnostic error, never a fake success acknowledgement."""
-        with patch.object(self.brain.provider_manager, "generate_response", return_value=None):
+        with patch.object(self.brain.provider_manager, "is_ai_available", return_value=True), \
+             patch.object(self.brain.provider_manager, "generate_response", return_value=None):
             res = self.brain.reason_and_execute("Explain binary search.")
 
             text = res.get("text", "")
@@ -73,7 +74,8 @@ class TestEducationalAnswerQuality(unittest.TestCase):
             "continues in the left half; if greater, in the right half. "
             "Space complexity is O(1) for iterative implementations and O(log n) for recursive implementations."
         )
-        with patch.object(self.brain.provider_manager, "generate_response", return_value=mock_explanation):
+        with patch.object(self.brain.provider_manager, "is_ai_available", return_value=True), \
+             patch.object(self.brain.provider_manager, "generate_response", return_value=mock_explanation):
             res = self.brain.reason_and_execute("Explain binary search.")
 
             ans = res.get("text", "")

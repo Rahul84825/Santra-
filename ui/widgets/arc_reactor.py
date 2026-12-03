@@ -73,13 +73,15 @@ class ArcReactorWidget(QWidget):
         self._ripple_radius_2 = 0.0
         self._ripple_radius_3 = 0.0
 
-        # Energy particles
-        self._particles: List[Particle] = [Particle(base_radius=90.0) for _ in range(36)]
+        # Energy particles (kept light for smooth CPU compositing)
+        self._particles: List[Particle] = [Particle(base_radius=90.0) for _ in range(14)]
+        self._cached_tick_radius = -1.0
+        self._cached_ticks = []
 
-        # 60 FPS Render Timer (~16.6ms)
+        # Idle-throttled Render Timer (250ms idle / 50ms active)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate_frame)
-        self._timer.start(16)
+        self._timer.setInterval(250)
 
     def set_state(self, state):
         """Sets the active UI state (accepts JarvisUIState or string)."""
@@ -106,11 +108,23 @@ class ArcReactorWidget(QWidget):
             self._state_str = "STANDBY"
 
         self._config = STATE_CONFIGS.get(self._state, STATE_CONFIGS[JarvisUIState.STANDBY])
-        self.update()
+        self._timer.setInterval(250 if self._state_str in {"STANDBY", "SLEEPING"} else 50)
+        if self.isVisible():
+            self.update()
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        self._timer.start()
+        super().showEvent(event)
 
     def set_audio_amplitude(self, amp: float):
         """Modulates core scale and ripples based on live voice audio chunk amplitude (0.0 to 1.0)."""
         clamped = max(0.0, min(1.0, float(amp)))
+        if abs(clamped - self._audio_amplitude) < 0.02 and clamped == 0.0:
+            return
         self._audio_amplitude = clamped
         self._target_core_scale = 1.0 + clamped * 0.45
 
@@ -282,25 +296,31 @@ class ArcReactorWidget(QWidget):
         # 5. CONCENTRIC TICK RETICLES (Rotating counter-clockwise)
         # -------------------------------------------------------------
         r_ticks = max_r * 0.77
+        if abs(self._cached_tick_radius - r_ticks) > 0.5:
+            self._cached_tick_radius = r_ticks
+            self._cached_ticks = []
+            num_ticks = 40
+            for i in range(num_ticks):
+                angle_rad = (i * (360.0 / num_ticks)) * (math.pi / 180.0)
+                is_cardinal = (i % 10 == 0)
+                is_major = (i % 5 == 0)
+                t_len = 8.0 if is_cardinal else (5.5 if is_major else 3.0)
+                cos_a = math.cos(angle_rad)
+                sin_a = math.sin(angle_rad)
+                self._cached_ticks.append((
+                    QPointF((r_ticks - t_len) * cos_a, (r_ticks - t_len) * sin_a),
+                    QPointF(r_ticks * cos_a, r_ticks * sin_a),
+                    is_cardinal,
+                    is_major,
+                ))
+
         painter.save()
         painter.translate(cx, cy)
         painter.rotate(self._angle_ticks)
-
-        num_ticks = 40
-        for i in range(num_ticks):
-            angle_rad = (i * (360.0 / num_ticks)) * (math.pi / 180.0)
-            is_cardinal = (i % 10 == 0)
-            is_major = (i % 5 == 0)
-            t_len = 8.0 if is_cardinal else (5.5 if is_major else 3.0)
-
+        for p1, p2, is_cardinal, is_major in self._cached_ticks:
             tick_col = QColor(pr, pg, pb, 220 if is_cardinal else (140 if is_major else 60))
             painter.setPen(QPen(tick_col, 1.4 if is_cardinal else 1.0))
-
-            x1 = (r_ticks - t_len) * math.cos(angle_rad)
-            y1 = (r_ticks - t_len) * math.sin(angle_rad)
-            x2 = r_ticks * math.cos(angle_rad)
-            y2 = r_ticks * math.sin(angle_rad)
-            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+            painter.drawLine(p1, p2)
         painter.restore()
 
         # -------------------------------------------------------------

@@ -3,8 +3,15 @@
 import re
 import logging
 from typing import Optional, List, Tuple
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+
+# Optional Scikit-Learn TF-IDF vectorization with safe fallback
+_SKLEARN_AVAILABLE = False
+try:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+    _SKLEARN_AVAILABLE = True
+except ImportError:
+    _SKLEARN_AVAILABLE = False
 
 from core.ai.caching.models import CacheEntry
 
@@ -13,19 +20,21 @@ logger = logging.getLogger("Jarvis.SemanticMatcher")
 
 class SemanticMatcher:
     """Computes semantic similarity over candidate cache entries using local TF-IDF vectorization
-    and strict contextual attribute guards (explanation style, target language, technical concepts).
+    or Jaccard fallback with strict contextual attribute guards.
     """
 
     def __init__(self, similarity_threshold: float = 0.88):
         self.similarity_threshold = similarity_threshold
-        # Vectorizer using sub-word and word tokens with stop words
-        self._vectorizer = TfidfVectorizer(
-            analyzer="word",
-            ngram_range=(1, 2),
-            stop_words="english",
-            strip_accents="unicode",
-            lowercase=True
-        )
+        if _SKLEARN_AVAILABLE:
+            self._vectorizer = TfidfVectorizer(
+                analyzer="word",
+                ngram_range=(1, 2),
+                stop_words="english",
+                strip_accents="unicode",
+                lowercase=True
+            )
+        else:
+            self._vectorizer = None
 
     def extract_style(self, text: str) -> str:
         """Extracts requested explanation style from natural language text."""
@@ -154,7 +163,23 @@ class SemanticMatcher:
                 )
                 return candidate, 1.0
 
-        # Compute TF-IDF Cosine Similarity
+        # Compute TF-IDF Cosine Similarity or Token Overlap Fallback
+        if not _SKLEARN_AVAILABLE or not self._vectorizer:
+            q_tokens = set(clean_query.split())
+            best_score = 0.0
+            best_idx = -1
+            for idx, c_clean in enumerate(clean_candidates):
+                c_tokens = set(c_clean.split())
+                if not q_tokens or not c_tokens:
+                    continue
+                score = len(q_tokens & c_tokens) / len(q_tokens | c_tokens)
+                if score > best_score:
+                    best_score = score
+                    best_idx = idx
+            if best_score >= self.similarity_threshold and best_idx >= 0:
+                return eligible_candidates[best_idx], best_score
+            return None, best_score
+
         corpus = [clean_query] + clean_candidates
         try:
             tfidf_matrix = self._vectorizer.fit_transform(corpus)

@@ -1,5 +1,8 @@
 import time
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 import logging
 import threading
 from typing import Callable, Optional

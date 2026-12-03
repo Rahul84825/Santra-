@@ -29,7 +29,7 @@ class PerformanceEvaluator:
         collector: Optional[ExperienceCollector] = None
     ):
         self.storage = storage or evolution_storage
-        self.explorer = explorer or knowledge_explorer
+        self.explorer = explorer or (KnowledgeExplorer(storage) if storage is not None else knowledge_explorer)
         self.collector = collector or evolution_collector
 
     # ==========================================
@@ -177,6 +177,10 @@ class PerformanceEvaluator:
                 alias_passed = False
                 break
         alias_lat_ms = (time.perf_counter() - t0_alias) * 1000
+
+        # Seed the documented reference corpus before timing the retrieval itself.
+        from config import BASE_DIR
+        self.explorer.ingest_local_file(str(BASE_DIR / "docs" / "architecture.md"), category="architecture_docs")
 
         # 2. Retrieval Benchmark
         t0_ret = time.perf_counter()

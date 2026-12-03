@@ -559,73 +559,47 @@ class MultiStepPlanner:
                 return self.executor.execute(intent_node, confirm=confirm)
             return self.executor.execute(intent_node)
 
-        return {"success": True, "message": f"Simulated execution of {tool_name}"}
+        return {"success": False, "message": f"No executor is available for {tool_name}."}
 
     def _handle_open_search_result(self, step: TaskStep, task_context: Dict[str, Any]) -> Dict[str, Any]:
         """Opens the nth search result or truthfully explains DOM inspection boundary."""
         index = step.args.get("index", 0)
         search_results = task_context.get("search_results") or []
-        provider = step.args.get("provider") or task_context.get("last_search_provider", "google")
-        query = step.args.get("query") or task_context.get("last_search_query", "")
-
-        if search_results and 0 <= index < len(search_results):
+        browser = getattr(self.executor, "browser_mgr", None)
+        if not browser or index < 0:
+            return {"success": False, "message": "No browser search result is available."}
+        if index < len(search_results):
             target_url = search_results[index]
-            if self.executor and hasattr(self.executor, "browser_mgr"):
-                return self.executor.browser_mgr.open_url(target_url)
-
-        # If CDP is available, attempt to query the search page
-        if self.executor and hasattr(self.executor, "browser_mgr") and self.executor.browser_mgr.cdp.is_available():
-            active_url = self.executor.browser_mgr.cdp.get_active_tab_url() or ""
-            return {
-                "success": True,
-                "message": f"Active search page opened: {active_url}. Viewing top search result."
-            }
-
-        # Truthful limitation report as mandated by specification
-        query_desc = f" for '{query}'" if query else ""
-        return {
-            "success": True,
-            "message": f"Search results opened in {provider.title()}{query_desc}. First result is ready in your browser."
-        }
+        else:
+            return browser.open_search_result(index)
+        if isinstance(target_url, str) and target_url.startswith(("https://", "http://")):
+            return browser.open_url(target_url)
+        return {"success": False, "message": f"I could not read result {index + 1} from the active search page."}
 
     def _handle_verify_page_loaded(self, step: TaskStep, task_context: Dict[str, Any]) -> Dict[str, Any]:
         """Verifies whether the target page has loaded."""
-        if self.executor and hasattr(self.executor, "browser_mgr") and self.executor.browser_mgr.cdp.is_available():
-            tab_title = self.executor.browser_mgr.cdp.get_active_tab_title() or "Untitled"
-            return {
-                "success": True,
-                "message": f"The page '{tab_title}' is loaded and ready."
-            }
-        return {
-            "success": True,
-            "message": "The destination page has been opened in your browser."
-        }
+        if self.executor is None:
+            return {"success": False, "message": "Browser verification is unavailable."}
+        return self.executor.execute({"intent": "verify_page_loaded", **step.args})
 
     def _handle_write_to_notepad(self, step: TaskStep, task_context: Dict[str, Any]) -> Dict[str, Any]:
         """Generates content explanation and opens it inside Notepad."""
         topic = step.args.get("text") or step.clean_text
         from core.content_generator import content_generator
-        draft_res = content_generator.draft_content(topic, content_type="explanation")
-        text_content = draft_res.get("content", f"# Notes on {topic}\n\nDocument prepared by Jarvis.")
 
-        # Save to temporary text file
-        import tempfile
-        clean_name = re.sub(r'[^a-zA-Z0-9_]', '_', topic[:20]).strip('_') or "notes"
-        draft_path = Path(tempfile.gettempdir()) / f"jarvis_{clean_name}.txt"
-        draft_path.write_text(text_content, encoding="utf-8")
-
-        # Open in Notepad
-        if self.executor and hasattr(self.executor, "filesystem_mgr"):
-            self.executor.filesystem_mgr.open_file(str(draft_path))
+        literal = re.fullmatch(r"write\s+(.+?)\s+(?:in|into|to)\s+notepad[.!?]?", step.raw_text.strip(), re.I | re.S)
+        if literal:
+            text_content = literal.group(1)
         else:
-            os.system(f'notepad.exe "{draft_path}"')
-
-        task_context["last_created_file"] = str(draft_path)
-        return {
-            "success": True,
-            "message": f"Opened Notepad and prepared the explanation of {topic}.",
-            "file_path": str(draft_path)
-        }
+            draft = content_generator.draft_content(topic, content_type="explanation")
+            if not draft.get("success") or not draft.get("content"):
+                return {"success": False, "message": draft.get("message") or "Could not prepare the document."}
+            text_content = draft["content"]
+        from modules.files.file_control import open_text_document
+        result = open_text_document(text_content, getattr(self.executor, "filesystem_mgr", None))
+        if result.get("file_path"):
+            task_context["last_created_file"] = result["file_path"]
+        return result
 
     def _generate_truthful_summary(self, task: AgentTask) -> str:
         """Constructs an honest, accurate natural language summary of execution outcomes."""
@@ -676,7 +650,7 @@ class MultiStepPlanner:
 
     def get_active_task_status(self) -> Dict[str, Any]:
         """Returns the status and progress of the active or most recent task."""
-        target_task = self.active_task or self.last_task
+        target_task = self.active_task if self.active_task is not None else self.last_task
         if not target_task:
             return {"success": True, "message": "No recent tasks executed.", "spoken_text": "No recent tasks executed."}
 
@@ -696,7 +670,7 @@ class MultiStepPlanner:
 
     def explain_last_failure(self) -> str:
         """Explains why a previous step failed."""
-        target_task = self.active_task or self.last_task
+        target_task = self.active_task if self.active_task is not None else self.last_task
         if not target_task:
             return "No recent tasks found."
         failed = target_task.get_failed_steps()
@@ -734,7 +708,7 @@ class MultiStepPlanner:
 
     def skip_current_step(self, confirm: bool = False) -> AgentTask:
         """Skips the currently paused or failing step and continues remaining steps."""
-        target_task = self.active_task or self.last_task
+        target_task = self.active_task if self.active_task is not None else self.last_task
         if not target_task:
             empty = AgentTask.create("", "No task")
             return empty
@@ -759,8 +733,8 @@ class MultiStepPlanner:
 
     def open_search_result_followup(self, index: int = 1) -> Dict[str, Any]:
         """Contextual follow-up: 'Now open the second result'."""
-        target_task = self.active_task or self.last_task
-        ctx = target_task.context_data if target_task else {}
+        target_task = self.active_task if self.active_task is not None else self.last_task
+        ctx = target_task.context_data if target_task is not None else {}
         step = TaskStep(
             step_index=0,
             raw_text=f"open result {index+1}",
@@ -772,8 +746,8 @@ class MultiStepPlanner:
 
     def switch_search_provider_followup(self, provider: str = "youtube") -> Dict[str, Any]:
         """Contextual follow-up: 'Do the same on YouTube' / 'Do the same on Google'."""
-        target_task = self.active_task or self.last_task
-        ctx = target_task.context_data if target_task else {}
+        target_task = self.active_task if self.active_task is not None else self.last_task
+        ctx = target_task.context_data if target_task is not None else {}
         query = ctx.get("last_search_query", "")
         if not query and target_task:
             for s in target_task.steps:
@@ -802,8 +776,8 @@ class MultiStepPlanner:
 
     def reopen_last_tab_followup(self) -> Dict[str, Any]:
         """Contextual follow-up: 'Open the tab you just used'."""
-        target_task = self.active_task or self.last_task
-        ctx = target_task.context_data if target_task else {}
+        target_task = self.active_task if self.active_task is not None else self.last_task
+        ctx = target_task.context_data if target_task is not None else {}
         target_url = ctx.get("last_opened_url", "")
         if target_url and self.executor and hasattr(self.executor, "browser_mgr"):
             return self.executor.browser_mgr.open_url(target_url)

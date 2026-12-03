@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QMessageBox, QGraphicsDropShadowEffect,
     QScrollArea, QFrame, QProgressBar, QSizePolicy, QApplication,
-    QSpacerItem
+    QSpacerItem, QTabWidget
 )
 
 from ui.theme import SantraTokens, HUDColors, get_hud_stylesheet
@@ -78,13 +78,20 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("SANTRA — Holographic HUD Core")
 
         # 1. WINDOW FLAGS & ACRYLIC TRANSLUCENT GLASS
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.WindowStaysOnTopHint
-        )
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.resize(1260, 840)
-        self.setMinimumSize(1040, 700)
+        available = self.screen().availableGeometry()
+        max_w = max(360, available.width() - 24)
+        max_h = max(460, available.height() - 40)
+        self.setMinimumSize(min(900, max_w), min(600, max_h))
+        target_w = min(1040, max_w)
+        target_h = min(780, max_h)
+        self.resize(target_w, target_h)
+        self.move(
+            available.x() + max(0, (available.width() - target_w) // 2),
+            available.y() + max(0, (available.height() - target_h) // 2),
+        )
+        self._sidebar_user_override = None
 
         # Dragging state for frameless window
         self._is_dragging = False
@@ -102,7 +109,7 @@ class MainWindow(QMainWindow):
         self._status_text = "STANDBY"
         self._camera_state_str = "OFF"
         self._mic_muted = False
-        self._active_audio_device = "Built-in Realtek Microphone"
+        self._active_audio_device = "System microphone"
         self._caption_text = ""
         self._active_tool = ""
 
@@ -121,13 +128,14 @@ class MainWindow(QMainWindow):
         self._wire_signals()
         self._setup_shortcuts()
         self._load_initial_telemetry()
+        self._apply_responsive_layout()
 
-        # Telemetry timer (1.5s interval)
+        # Telemetry timer (2.5s interval, skipped automatically while hidden)
         self._telemetry_timer = QTimer(self)
         self._telemetry_timer.timeout.connect(self._update_telemetry)
-        self._telemetry_timer.start(1500)
+        self._telemetry_timer.start(2500)
 
-        # HUD Clock & Uptime timer (1s interval)
+        # HUD Clock & Uptime timer (1s interval, skipped automatically while hidden)
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._update_clock_and_uptime)
         self._clock_timer.start(1000)
@@ -142,33 +150,67 @@ class MainWindow(QMainWindow):
         if self._anim_fade and self._anim_fade.state() == QPropertyAnimation.State.Running:
             self._anim_fade.stop()
 
+        self._apply_responsive_layout()
+        self._update_clock_and_uptime()
         self.setWindowOpacity(0.0)
         self.show()
         self.raise_()
         self.activateWindow()
 
         self._anim_fade = QPropertyAnimation(self, b"windowOpacity")
-        self._anim_fade.setDuration(250)
+        self._anim_fade.setDuration(180)
         self._anim_fade.setStartValue(0.0)
         self._anim_fade.setEndValue(1.0)
         self._anim_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim_fade.start()
         logger.info("[MAIN_WINDOW] Holographic HUD summoned online.")
 
-    def hide_hud(self):
-        """Smoothly hides the holographic HUD to stealth background mode with fadeout."""
+    def hide_hud(self, immediate: bool = False):
+        """Smoothly hides the holographic HUD (or immediately during automation)."""
         if not self.isVisible():
             return
         if self._anim_fade and self._anim_fade.state() == QPropertyAnimation.State.Running:
             self._anim_fade.stop()
 
+        # Drop below other windows immediately so clicks/typing never hit an invisible fade overlay
+        self.lower()
+        if immediate:
+            self.hide()
+            self.setWindowOpacity(1.0)
+            logger.info("[MAIN_WINDOW] Holographic HUD hidden immediately.")
+            return
+
         self._anim_fade = QPropertyAnimation(self, b"windowOpacity")
-        self._anim_fade.setDuration(200)
+        self._anim_fade.setDuration(140)
         self._anim_fade.setStartValue(self.windowOpacity())
         self._anim_fade.setEndValue(0.0)
         self._anim_fade.setEasingCurve(QEasingCurve.Type.InCubic)
         self._anim_fade.finished.connect(self._on_fadeout_finished)
         self._anim_fade.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_responsive_layout()
+
+    def _toggle_sidebar(self):
+        if not hasattr(self, "left_panel"):
+            return
+        new_vis = not self.left_panel.isVisible()
+        self._sidebar_user_override = new_vis
+        self.left_panel.setVisible(new_vis)
+
+    def _apply_responsive_layout(self):
+        """Adapts header chrome and sidebar visibility to narrow screens cleanly."""
+        w = self.width()
+        compact = w < 900
+        if hasattr(self, "lbl_tagline"):
+            self.lbl_tagline.setVisible(not compact)
+        if hasattr(self, "lbl_uptime"):
+            self.lbl_uptime.setVisible(w >= 820)
+        if hasattr(self, "lbl_audio_device"):
+            self.lbl_audio_device.setVisible(w >= 900)
+        if hasattr(self, "left_panel") and self._sidebar_user_override is None:
+            self.left_panel.setVisible(w >= 900)
 
     def _on_fadeout_finished(self):
         self.hide()
@@ -219,77 +261,76 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.canvas)
 
         master_layout = QVBoxLayout(self.canvas)
-        master_layout.setContentsMargins(12, 12, 12, 12)
+        master_layout.setContentsMargins(6, 6, 6, 6)
         master_layout.setSpacing(0)
 
-        # Main Holographic Obsidian Glass Container
+        # Main Holographic Obsidian Glass Container (crisp border; avoids heavy CPU blur shadow)
         self.hud_container = QFrame(self.canvas)
         self.hud_container.setObjectName("hudContainer")
         self.hud_container.setStyleSheet("""
             QFrame#hudContainer {
-                background-color: rgba(6, 10, 18, 0.94);
-                border: 1px solid rgba(0, 229, 255, 0.45);
-                border-radius: 18px;
+                background-color: rgba(8, 12, 22, 0.95);
+                border: 1.5px solid rgba(0, 229, 255, 0.55);
+                border-radius: 14px;
             }
         """)
 
-        # Add Neon Cyan Halo Dropshadow
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(32)
-        shadow.setColor(QColor(0, 229, 255, 80))
-        shadow.setOffset(0, 0)
-        self.hud_container.setGraphicsEffect(shadow)
-
         hud_layout = QVBoxLayout(self.hud_container)
-        hud_layout.setContentsMargins(18, 14, 18, 16)
-        hud_layout.setSpacing(12)
+        hud_layout.setContentsMargins(12, 10, 12, 12)
+        hud_layout.setSpacing(10)
 
         # -------------------------------------------------------------
         # 1. TOP SLEEK DRAGGABLE NAVIGATION & TELEMETRY BAR
         # -------------------------------------------------------------
         self.header_bar = QFrame(self.hud_container)
         self.header_bar.setObjectName("headerBar")
-        self.header_bar.setFixedHeight(54)
+        self.header_bar.setFixedHeight(48)
         header_layout = QHBoxLayout(self.header_bar)
-        header_layout.setContentsMargins(4, 0, 4, 0)
-        header_layout.setSpacing(12)
+        header_layout.setContentsMargins(2, 0, 2, 0)
+        header_layout.setSpacing(6)
+
+        # Collapsible Sidebar Button
+        self.btn_toggle_sidebar = QPushButton("☰")
+        self.btn_toggle_sidebar.setFixedSize(28, 28)
+        self.btn_toggle_sidebar.setStyleSheet(self._window_btn_style())
+        self.btn_toggle_sidebar.setToolTip("Toggle Tools & System Sidebar")
+        self.btn_toggle_sidebar.clicked.connect(self._toggle_sidebar)
+        header_layout.addWidget(self.btn_toggle_sidebar)
 
         # Brand Hologram Badge
         brand_box = QHBoxLayout()
-        brand_box.setSpacing(8)
+        brand_box.setSpacing(6)
 
         self.lbl_brand = QLabel("SANTRA")
         self.lbl_brand.setStyleSheet("""
             color: #00f0ff;
-            font-size: 17px;
+            font-size: 15px;
             font-weight: 900;
-            letter-spacing: 0.18em;
+            letter-spacing: 0.12em;
         """)
         brand_box.addWidget(self.lbl_brand)
 
-        self.lbl_tagline = QLabel("// HUD v2.5")
+        self.lbl_tagline = QLabel("Desktop assistant")
         self.lbl_tagline.setStyleSheet("""
             color: #0077ff;
-            font-size: 11px;
+            font-size: 10px;
             font-weight: 700;
-            letter-spacing: 0.15em;
+            letter-spacing: 0.08em;
         """)
         brand_box.addWidget(self.lbl_tagline)
 
         header_layout.addLayout(brand_box)
-        header_layout.addSpacing(16)
 
         # Digital HUD Clock & Uptime
         time_box = QHBoxLayout()
-        time_box.setSpacing(10)
+        time_box.setSpacing(6)
 
-        self.lbl_hud_clock = QLabel("--:--:-- IST")
+        self.lbl_hud_clock = QLabel("--:--:--")
         self.lbl_hud_clock.setStyleSheet("""
             color: #e2e8f0;
             font-family: 'Consolas', monospace;
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 600;
-            letter-spacing: 0.08em;
         """)
         time_box.addWidget(self.lbl_hud_clock)
 
@@ -297,7 +338,7 @@ class MainWindow(QMainWindow):
         self.lbl_uptime.setStyleSheet("""
             color: #64748b;
             font-family: 'Consolas', monospace;
-            font-size: 11px;
+            font-size: 10px;
             font-weight: 600;
         """)
         time_box.addWidget(self.lbl_uptime)
@@ -311,57 +352,57 @@ class MainWindow(QMainWindow):
             color: #00f0ff;
             background-color: rgba(0, 240, 255, 0.12);
             border: 1px solid rgba(0, 240, 255, 0.50);
-            border-radius: 13px;
-            padding: 4px 14px;
-            font-size: 11px;
+            border-radius: 12px;
+            padding: 3px 10px;
+            font-size: 10px;
             font-weight: 700;
-            letter-spacing: 0.10em;
+            letter-spacing: 0.06em;
         """)
         header_layout.addWidget(self.lbl_status_pill)
 
         # Explicit AI Mode Badge
-        self.lbl_ai_mode_badge = QLabel("⚡ NVIDIA NEMOTRON")
+        self.lbl_ai_mode_badge = QLabel("Local mode")
         self.lbl_ai_mode_badge.setStyleSheet("""
             color: #a78bfa;
             background-color: rgba(139, 92, 246, 0.12);
             border: 1px solid rgba(139, 92, 246, 0.40);
-            border-radius: 13px;
-            padding: 4px 12px;
-            font-size: 11px;
+            border-radius: 12px;
+            padding: 3px 9px;
+            font-size: 10px;
             font-weight: 600;
         """)
         header_layout.addWidget(self.lbl_ai_mode_badge)
 
-        # Audio Device Badge
+        # Audio Device Badge (capped width so long Bluetooth/headset names never clip window)
         self.lbl_audio_device = QLabel(f"🎙 {self._active_audio_device}")
+        self.lbl_audio_device.setMaximumWidth(135)
+        self.lbl_audio_device.setToolTip(self._active_audio_device)
         self.lbl_audio_device.setStyleSheet("""
             color: #94a3b8;
             background-color: rgba(15, 23, 42, 0.6);
             border: 1px solid rgba(51, 65, 85, 0.8);
-            border-radius: 13px;
-            padding: 4px 12px;
-            font-size: 11px;
+            border-radius: 12px;
+            padding: 3px 9px;
+            font-size: 10px;
         """)
         header_layout.addWidget(self.lbl_audio_device)
 
-        header_layout.addSpacing(14)
-
         # Window Action Controls
         self.btn_min = QPushButton("—")
-        self.btn_min.setFixedSize(28, 28)
+        self.btn_min.setFixedSize(26, 26)
         self.btn_min.setStyleSheet(self._window_btn_style())
         self.btn_min.clicked.connect(self.showMinimized)
         header_layout.addWidget(self.btn_min)
 
-        self.btn_stealth = QPushButton("👁 HIDE")
-        self.btn_stealth.setFixedHeight(28)
+        self.btn_stealth = QPushButton("HIDE")
+        self.btn_stealth.setFixedHeight(26)
         self.btn_stealth.setStyleSheet("""
             QPushButton {
                 color: #00f0ff;
                 background-color: rgba(0, 240, 255, 0.10);
                 border: 1px solid rgba(0, 240, 255, 0.40);
                 border-radius: 6px;
-                padding: 0 10px;
+                padding: 0 8px;
                 font-size: 10px;
                 font-weight: 700;
             }
@@ -375,7 +416,7 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.btn_stealth)
 
         self.btn_close = QPushButton("✕")
-        self.btn_close.setFixedSize(28, 28)
+        self.btn_close.setFixedSize(26, 26)
         self.btn_close.setStyleSheet("""
             QPushButton {
                 color: #ef4444;
@@ -408,7 +449,7 @@ class MainWindow(QMainWindow):
         # COLUMN A: LEFT HOLOGRAPHIC DIAGNOSTICS & EVOLUTION CAPSULE (320px)
         # =============================================================
         self.left_panel = QFrame(self.body_frame)
-        self.left_panel.setFixedWidth(310)
+        self.left_panel.setFixedWidth(220)
         self.left_panel.setStyleSheet("""
             QFrame {
                 background-color: rgba(10, 16, 28, 0.85);
@@ -416,7 +457,23 @@ class MainWindow(QMainWindow):
                 border-radius: 12px;
             }
         """)
-        left_layout = QVBoxLayout(self.left_panel)
+        sidebar = QVBoxLayout(self.left_panel)
+        sidebar.setContentsMargins(8, 8, 8, 8)
+        self.sidebar_tabs = QTabWidget()
+        self.sidebar_tabs.setStyleSheet("""
+            QTabWidget::pane { border: none; }
+            QTabBar::tab { color: #b6c3d5; padding: 9px 16px; background: #111c2a; }
+            QTabBar::tab:selected { color: #74e7dc; border-bottom: 2px solid #74e7dc; }
+        """)
+        sidebar.addWidget(self.sidebar_tabs)
+        tools_page = QWidget()
+        system_page = QWidget()
+        self.sidebar_tabs.addTab(tools_page, "Tools")
+        system_scroll = QScrollArea()
+        system_scroll.setWidgetResizable(True)
+        system_scroll.setWidget(system_page)
+        self.sidebar_tabs.addTab(system_scroll, "System")
+        left_layout = QVBoxLayout(system_page)
         left_layout.setContentsMargins(14, 14, 14, 14)
         left_layout.setSpacing(12)
 
@@ -460,9 +517,9 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.bar_ram)
 
         # Hardware / VRAM Notice
-        self.lbl_vram_status = QLabel("NVIDIA RTX 3050 (0 MB VRAM / Zero Bloat)")
+        self.lbl_vram_status = QLabel("Local system")
         self.lbl_vram_status.setStyleSheet("color: #64748b; font-size: 9px; font-weight: 600;")
-        left_layout.addWidget(self.lbl_vram_status)
+        self.lbl_vram_status.hide()
 
         left_layout.addSpacing(4)
 
@@ -480,19 +537,19 @@ class MainWindow(QMainWindow):
         pills_layout.setContentsMargins(6, 6, 6, 6)
         pills_layout.setSpacing(4)
 
-        self.lbl_telemetry_status = QLabel("ALEE Status: HEALTHY")
+        self.lbl_telemetry_status = QLabel("Learning store: Connected")
         self.lbl_telemetry_status.setStyleSheet(self._telemetry_pill_style("#00f0ff"))
         pills_layout.addWidget(self.lbl_telemetry_status)
 
-        self.lbl_telemetry_aliases = QLabel("Active Aliases: 12")
+        self.lbl_telemetry_aliases = QLabel("Active aliases: —")
         self.lbl_telemetry_aliases.setStyleSheet(self._telemetry_pill_style("#38bdf8"))
         pills_layout.addWidget(self.lbl_telemetry_aliases)
 
-        self.lbl_telemetry_skills = QLabel("Verified Skills: 6")
+        self.lbl_telemetry_skills = QLabel("Verified skills: —")
         self.lbl_telemetry_skills.setStyleSheet(self._telemetry_pill_style("#818cf8"))
         pills_layout.addWidget(self.lbl_telemetry_skills)
 
-        self.lbl_telemetry_knowledge = QLabel("Knowledge Chunks: 5")
+        self.lbl_telemetry_knowledge = QLabel("Knowledge items: —")
         self.lbl_telemetry_knowledge.setStyleSheet(self._telemetry_pill_style("#a78bfa"))
         pills_layout.addWidget(self.lbl_telemetry_knowledge)
 
@@ -500,11 +557,11 @@ class MainWindow(QMainWindow):
         self.lbl_telemetry_proposals.setStyleSheet(self._telemetry_pill_style("#fbbf24"))
         pills_layout.addWidget(self.lbl_telemetry_proposals)
 
-        self.lbl_telemetry_score = QLabel("Regression Score: 100%")
+        self.lbl_telemetry_score = QLabel("Regression score: Awaiting results")
         self.lbl_telemetry_score.setStyleSheet(self._telemetry_pill_style("#10b981"))
         pills_layout.addWidget(self.lbl_telemetry_score)
 
-        self.lbl_telemetry_power = QLabel("Power: AC Plugged")
+        self.lbl_telemetry_power = QLabel("Power: Unavailable")
         self.lbl_telemetry_power.setStyleSheet(self._telemetry_pill_style("#34d399"))
         pills_layout.addWidget(self.lbl_telemetry_power)
 
@@ -530,19 +587,19 @@ class MainWindow(QMainWindow):
         lbl_evo_title.setStyleSheet("color: #00f0ff; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;")
         evo_layout.addWidget(lbl_evo_title)
 
-        self.lbl_evo_aliases = QLabel("• Phonetic Aliases: 12 Active")
+        self.lbl_evo_aliases = QLabel("• Phonetic aliases: —")
         self.lbl_evo_aliases.setStyleSheet("color: #cbd5e1; font-size: 10px;")
         evo_layout.addWidget(self.lbl_evo_aliases)
 
-        self.lbl_evo_knowledge = QLabel("• Verified Knowledge: 5 Chunks")
+        self.lbl_evo_knowledge = QLabel("• Knowledge items: —")
         self.lbl_evo_knowledge.setStyleSheet("color: #cbd5e1; font-size: 10px;")
         evo_layout.addWidget(self.lbl_evo_knowledge)
 
-        self.lbl_evo_skills = QLabel("• Verified Skills: 6 Procedures")
+        self.lbl_evo_skills = QLabel("• Verified skills: —")
         self.lbl_evo_skills.setStyleSheet("color: #cbd5e1; font-size: 10px;")
         evo_layout.addWidget(self.lbl_evo_skills)
 
-        self.lbl_evo_score = QLabel("• Benchmark Score: 100% PASS")
+        self.lbl_evo_score = QLabel("• Benchmark score: Awaiting results")
         self.lbl_evo_score.setStyleSheet("color: #10b981; font-size: 10px; font-weight: 700;")
         evo_layout.addWidget(self.lbl_evo_score)
 
@@ -578,42 +635,31 @@ class MainWindow(QMainWindow):
 
         left_layout.addSpacing(6)
 
-        # Section 3: Holographic Navigation Hub
-        lbl_nav_title = QLabel("HOLOGRAPHIC SUBSYSTEMS")
-        lbl_nav_title.setStyleSheet("color: #94a3b8; font-size: 10px; font-weight: 700; letter-spacing: 0.10em;")
-        left_layout.addWidget(lbl_nav_title)
-
-        self.btn_quick_palette = QPushButton("▤ COMMAND PALETTE")
-        self.btn_quick_palette.setStyleSheet(self._hud_action_btn_style())
-        self.btn_quick_palette.clicked.connect(self._open_command_palette)
-        left_layout.addWidget(self.btn_quick_palette)
-
-        self.btn_quick_research = QPushButton("🌐 UNIVERSAL RESEARCH")
-        self.btn_quick_research.setStyleSheet(self._hud_action_btn_style())
-        self.btn_quick_research.clicked.connect(self._open_research_panel)
-        left_layout.addWidget(self.btn_quick_research)
-
-        self.btn_quick_code = QPushButton("💻 PROJECT INTELLIGENCE")
-        self.btn_quick_code.setStyleSheet(self._hud_action_btn_style())
-        self.btn_quick_code.clicked.connect(self._open_project_intelligence)
-        left_layout.addWidget(self.btn_quick_code)
-
-        self.btn_quick_spotify = QPushButton("🎵 SPOTIFY MEDIA")
-        self.btn_quick_spotify.setStyleSheet(self._hud_action_btn_style())
-        self.btn_quick_spotify.clicked.connect(self._open_spotify_panel)
-        left_layout.addWidget(self.btn_quick_spotify)
-
-        self.btn_quick_lab = QPushButton("🧪 VIRTUAL TESTING ROOM")
-        self.btn_quick_lab.setStyleSheet(self._hud_action_btn_style())
-        self.btn_quick_lab.clicked.connect(self._open_virtual_lab)
-        left_layout.addWidget(self.btn_quick_lab)
-
-        self.btn_quick_ai = QPushButton("⚙️ COGNITION SETTINGS")
-        self.btn_quick_ai.setStyleSheet(self._hud_action_btn_style())
-        self.btn_quick_ai.clicked.connect(self._open_ai_settings)
-        left_layout.addWidget(self.btn_quick_ai)
-
         left_layout.addStretch(1)
+        nav = QVBoxLayout(tools_page)
+        nav.setContentsMargins(4, 16, 4, 8)
+        nav.setSpacing(6)
+        for attribute, title, callback in (
+            ("btn_quick_palette", "Command palette", self._open_command_palette),
+            ("btn_quick_screen", "Screen intelligence", self._open_screen_intelligence),
+            ("btn_quick_research", "Research", self._open_research_panel),
+            ("btn_quick_code", "Projects", self._open_project_intelligence),
+            ("btn_quick_spotify", "Spotify", self._open_spotify_panel),
+            ("btn_quick_lab", "Testing lab", self._open_virtual_lab),
+            ("btn_quick_ai", "AI providers", self._open_ai_settings),
+            ("btn_quick_voice", "Pronunciation", self._open_pronunciation_settings),
+        ):
+            button = QPushButton(title)
+            button.setAccessibleName(title)
+            button.setStyleSheet("""
+                QPushButton { text-align: left; padding: 9px 14px; color: #e2e8f0;
+                    background: #17283a; border: 1px solid #293c4e; border-radius: 6px; }
+                QPushButton:hover, QPushButton:focus { background: #234557; border-color: #66cfc9; }
+            """)
+            button.clicked.connect(callback)
+            nav.addWidget(button)
+            setattr(self, attribute, button)
+        nav.addStretch(1)
         body_layout.addWidget(self.left_panel)
 
         # =============================================================
@@ -627,14 +673,14 @@ class MainWindow(QMainWindow):
 
         # Upper Area: Central Arc Reactor Core Widget
         reactor_container = QFrame()
-        reactor_container.setFixedHeight(230)
+        reactor_container.setFixedHeight(114)
         reactor_container.setStyleSheet("background-color: transparent;")
         reactor_layout = QVBoxLayout(reactor_container)
         reactor_layout.setContentsMargins(0, 0, 0, 0)
         reactor_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.arc_reactor = ArcReactorWidget(reactor_container)
-        self.arc_reactor.setFixedSize(220, 220)
+        self.arc_reactor.setFixedSize(106, 106)
         reactor_layout.addWidget(self.arc_reactor, alignment=Qt.AlignmentFlag.AlignCenter)
         center_layout.addWidget(reactor_container)
 
@@ -646,14 +692,9 @@ class MainWindow(QMainWindow):
             color: #00f0ff;
             font-size: 13px;
             font-weight: 600;
-            padding: 4px 16px;
-            letter-spacing: 0.04em;
+            padding: 4px 12px;
+            letter-spacing: 0.03em;
         """)
-        caption_shadow = QGraphicsDropShadowEffect(self)
-        caption_shadow.setBlurRadius(14)
-        caption_shadow.setColor(QColor(0, 240, 255, 140))
-        caption_shadow.setOffset(0, 0)
-        self.lbl_caption.setGraphicsEffect(caption_shadow)
         center_layout.addWidget(self.lbl_caption)
 
         # Active Tool Execution Badge
@@ -699,6 +740,9 @@ class MainWindow(QMainWindow):
         self.log_layout.addStretch(1)
         self.log_scroll.setWidget(self.log_container)
 
+        conversation_title = QLabel("Conversation")
+        conversation_title.setStyleSheet("font-size: 23px; font-weight: 600; color: #f0f5fa;")
+        center_layout.addWidget(conversation_title)
         center_layout.addWidget(self.log_scroll, 1)
 
         # -------------------------------------------------------------
@@ -719,7 +763,7 @@ class MainWindow(QMainWindow):
 
         # Sleek glowing input bar
         self.cmd_input = QLineEdit()
-        self.cmd_input.setPlaceholderText("Speak or command SANTRA...")
+        self.cmd_input.setPlaceholderText("Type a command or ask a question")
         self.cmd_input.setStyleSheet("""
             QLineEdit {
                 background-color: transparent;
@@ -737,7 +781,7 @@ class MainWindow(QMainWindow):
         bottom_layout.addWidget(self.cmd_input, 1)
 
         # Action Buttons
-        self.btn_send = QPushButton("EXECUTE ↵")
+        self.btn_send = QPushButton("Send ↵")
         self.btn_send.setStyleSheet("""
             QPushButton {
                 background-color: rgba(0, 240, 255, 0.20);
@@ -755,7 +799,7 @@ class MainWindow(QMainWindow):
         self.btn_send.clicked.connect(self._on_submit_command)
         bottom_layout.addWidget(self.btn_send)
 
-        self.btn_mic = QPushButton("🎙️ TALK")
+        self.btn_mic = QPushButton("Talk")
         self.btn_mic.setStyleSheet("""
             QPushButton {
                 background-color: rgba(14, 165, 233, 0.15);
@@ -773,7 +817,7 @@ class MainWindow(QMainWindow):
         self.btn_mic.clicked.connect(self._on_wake_clicked)
         bottom_layout.addWidget(self.btn_mic)
 
-        self.btn_sleep = QPushButton("🌙 SLEEP")
+        self.btn_sleep = QPushButton("Sleep")
         self.btn_sleep.setStyleSheet("""
             QPushButton {
                 background-color: rgba(139, 92, 246, 0.15);
@@ -869,17 +913,18 @@ class MainWindow(QMainWindow):
         try:
             from core.evolution.storage import evolution_storage
             stats = evolution_storage.get_stats()
-            n_aliases = stats.get("active_aliases", 12)
-            n_skills = stats.get("verified_skills", 6)
-            n_know = stats.get("total_knowledge_items", 5)
+            self._on_evolution_updated({"database_stats": stats})
+            n_aliases = stats.get("active_aliases", 0)
+            n_skills = stats.get("verified_skills", 0)
+            n_know = stats.get("total_knowledge_items", 0)
             n_prop = stats.get("pending_proposals_count", 0)
 
-            self.lbl_telemetry_status.setText("ALEE Status: HEALTHY")
+            self.lbl_telemetry_status.setText("Learning store: Connected")
             self.lbl_telemetry_aliases.setText(f"Active Aliases: {n_aliases}")
             self.lbl_telemetry_skills.setText(f"Verified Skills: {n_skills}")
             self.lbl_telemetry_knowledge.setText(f"Knowledge Chunks: {n_know}")
             self.lbl_telemetry_proposals.setText(f"Pending Proposals: {n_prop}")
-            self.lbl_telemetry_score.setText("Regression Score: 100%")
+            self.lbl_telemetry_score.setText("Regression score: Awaiting results")
         except Exception as e:
             logger.debug(f"[MAIN_WINDOW] Initial telemetry load notice: {e}")
 
@@ -890,7 +935,7 @@ class MainWindow(QMainWindow):
                     plugged = "AC Plugged" if b.power_plugged else f"Battery {int(b.percent)}%"
                     self.lbl_telemetry_power.setText(f"Power: {plugged}")
                 else:
-                    self.lbl_telemetry_power.setText("Power: AC Plugged")
+                    self.lbl_telemetry_power.setText("Power: Unavailable")
             except Exception:
                 pass
 
@@ -922,6 +967,16 @@ class MainWindow(QMainWindow):
         self.shortcut_code = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
         self.shortcut_code.activated.connect(self._open_project_intelligence)
 
+        for sequence, open_panel in (
+            ("Ctrl+Shift+S", self._open_screen_intelligence),
+            ("Ctrl+Shift+P", self._open_pronunciation_settings),
+            ("Ctrl+Shift+L", self._open_virtual_lab),
+            ("Ctrl+Shift+A", self._open_ai_settings),
+            ("Ctrl+Shift+M", self._open_spotify_panel),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(open_panel)
+
     def _on_space_pressed(self):
         if not self.cmd_input.hasFocus():
             self._on_wake_clicked()
@@ -949,8 +1004,10 @@ class MainWindow(QMainWindow):
     # CLOCK, UPTIME & SYSTEM TELEMETRY
     # =============================================================
     def _update_clock_and_uptime(self):
+        if not self.isVisible():
+            return
         now = QDateTime.currentDateTime()
-        self.lbl_hud_clock.setText(now.toString("hh:mm:ss") + " IST")
+        self.lbl_hud_clock.setText(now.toString("hh:mm:ss"))
 
         elapsed = int(time.time() - self._start_time)
         hrs = elapsed // 3600
@@ -983,7 +1040,7 @@ class MainWindow(QMainWindow):
                     plugged = "AC Plugged" if b.power_plugged else f"Battery {int(b.percent)}%"
                     self.lbl_telemetry_power.setText(f"Power: {plugged}")
                 else:
-                    self.lbl_telemetry_power.setText("Power: AC Plugged")
+                    self.lbl_telemetry_power.setText("Power: Unavailable")
             except Exception:
                 pass
 
@@ -1126,8 +1183,8 @@ class MainWindow(QMainWindow):
             pill_color = "#00f0ff"
             pill_bg = "rgba(0, 240, 255, 0.20)"
             pill_border = "rgba(0, 240, 255, 0.70)"
-            self.btn_mic.setText("🎙️ TALK")
-            self.btn_sleep.setText("🌙 SLEEP")
+            self.btn_mic.setText("Talk")
+            self.btn_sleep.setText("Sleep")
         elif self._current_state in [JarvisUIState.THINKING, JarvisUIState.PROCESSING, JarvisUIState.EXECUTING]:
             pill_color = "#f59e0b"
             pill_bg = "rgba(245, 158, 11, 0.15)"
@@ -1256,7 +1313,7 @@ class MainWindow(QMainWindow):
 
             # Update Left Telemetry Pills for Stage 3 payload
             if hasattr(self, "lbl_telemetry_status"):
-                self.lbl_telemetry_status.setText("ALEE Status: HEALTHY")
+                self.lbl_telemetry_status.setText("Learning store: Connected")
             if hasattr(self, "lbl_telemetry_aliases"):
                 self.lbl_telemetry_aliases.setText(f"Active Aliases: {data['active_aliases_count']}")
             if hasattr(self, "lbl_telemetry_knowledge"):
@@ -1265,19 +1322,19 @@ class MainWindow(QMainWindow):
                 self.lbl_telemetry_score.setText(f"Regression Score: {int(benchmarks.get('score', 100.0))}%")
             return
 
-        n_aliases = data.get("active_phonetic_aliases") or data.get("active_aliases") or db_stats.get("active_aliases", 12)
-        n_know = data.get("total_knowledge_chunks") or data.get("total_knowledge_items") or db_stats.get("total_knowledge_items", 5)
-        n_skills = data.get("verified_skills") or db_stats.get("verified_skills", 6)
+        n_aliases = data.get("active_phonetic_aliases") or data.get("active_aliases") or db_stats.get("active_aliases", 0)
+        n_know = data.get("total_knowledge_chunks") or data.get("total_knowledge_items") or db_stats.get("total_knowledge_items", 0)
+        n_skills = data.get("verified_skills") or db_stats.get("verified_skills", 0)
 
         self.lbl_evo_aliases.setText(f"• Phonetic Aliases: {n_aliases} Active")
         self.lbl_evo_knowledge.setText(f"• Verified Knowledge: {n_know} Chunks")
         self.lbl_evo_skills.setText(f"• Verified Skills: {n_skills} Procedures")
 
-        score = data.get("benchmark_score") or benchmarks.get("score")
+        score = data.get("benchmark_score", benchmarks.get("score"))
         if score is not None:
-            self.lbl_evo_score.setText(f"• Benchmark Score: {score:.0f}% PASS")
+            self.lbl_evo_score.setText(f"• Benchmark Score: {score:.0f}%" + (" PASS" if score == 100 else ""))
         else:
-            self.lbl_evo_score.setText("• Benchmark Score: 100% PASS")
+            self.lbl_evo_score.setText("• Benchmark score: Awaiting results")
 
         prop_summary = data.get("proposals_summary", {})
         n_pending = prop_summary.get("total_pending", 0) if isinstance(prop_summary, dict) else 0
@@ -1307,8 +1364,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "lbl_telemetry_proposals"):
             self.lbl_telemetry_proposals.setText(f"Pending Proposals: {n_pending}")
         if hasattr(self, "lbl_telemetry_score"):
-            score_val = score if score is not None else 100
-            self.lbl_telemetry_score.setText(f"Regression Score: {int(score_val)}%")
+            self.lbl_telemetry_score.setText(f"Regression Score: {score:.0f}%" if score is not None else "Regression score: Awaiting results")
 
     def _on_wake_clicked(self):
         if self.trigger_wakeword_cb:

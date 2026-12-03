@@ -178,7 +178,7 @@ class TranscriptValidator:
                     repetition_detected=False,
                     compression_ratio=eff_comp_ratio
                 )
-            elif len(raw_tokens) > 2:
+            elif wake_tokens_present and len(raw_tokens) > 2:
                 logger.info(f"[VALIDATOR] Repetitive wake-word loop discarded ({len(raw_tokens)}x): '{text[:60]}...'")
                 return ValidationResult(
                     raw_text=raw_text,
@@ -251,7 +251,7 @@ class TranscriptValidator:
             )
 
             # If the repetition was purely wake words, discard
-            if clean_tokens and all(tok in (self.WAKE_WORD_TOKENS | self.WAKE_PREFIX_TOKENS) for tok in clean_tokens):
+            if clean_tokens & self.WAKE_WORD_TOKENS and clean_tokens <= (self.WAKE_WORD_TOKENS | self.WAKE_PREFIX_TOKENS):
                 status = ValidationStatus.REPETITIVE_HALLUCINATION
                 is_valid = False
                 logger.info(f"[VALIDATOR] Discarding repetitive wake-word hallucination ({rep_count}x '{cleaned_text}')")
@@ -260,6 +260,10 @@ class TranscriptValidator:
                 status = ValidationStatus.VALID
                 is_valid = True
                 logger.info(f"[VALIDATOR] Retained compressed repetitive command ({rep_count}x '{cleaned_text}'): raw='{raw_text[:60]}...'")
+            elif ((rep_count <= 3 and norm_clean in self.KNOWN_CONVERSATIONAL_WORDS)
+                  or (rep_count <= 4 and len(words) > 1 and clean_tokens <= self.KNOWN_CONVERSATIONAL_WORDS)):
+                status = ValidationStatus.VALID
+                is_valid = True
             elif (len(cleaned_text.split()) == 1 and rep_count >= 3) or rep_count >= 4:
                 status = ValidationStatus.REPETITIVE_HALLUCINATION
                 is_valid = False

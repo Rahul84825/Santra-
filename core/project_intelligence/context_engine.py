@@ -333,9 +333,10 @@ class ProjectContextEngine:
             cur.execute("""
                 SELECT source_file, target_module, imported_symbol, line_number, dependency_kind, is_inferred
                 FROM dependencies
-                WHERE target_module = ? OR target_module LIKE ?
+                WHERE (target_module = ? OR target_module LIKE ?)
+                  AND (? IS NULL OR project_id = ?)
                 LIMIT 50
-            """, (clean_target, f"%{clean_target}%"))
+            """, (clean_target, f"%{clean_target}%", project_name and project_name.lower(), project_name and project_name.lower()))
 
             for r in cur.fetchall():
                 results.append({

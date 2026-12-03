@@ -62,6 +62,15 @@ class ScreenUnderstandingEngine:
         self._notify_indicator(True, "Reading screen context...")
 
         try:
+            window_title = "Active Desktop"
+            process_name = "explorer.exe"
+            if target == CaptureTarget.ACTIVE_WINDOW and hwnd is None:
+                from modules.system.screen_perception import get_top_visible_window
+                hwnd, title = get_top_visible_window()
+                if hwnd:
+                    window_title = title
+                    process_name = "application"
+
             # 1. Capture visual image
             image, file_path = self.capture_mgr.capture(
                 target=target,
@@ -71,12 +80,15 @@ class ScreenUnderstandingEngine:
             )
 
             # 2. Get desktop accessibility context
-            window_title = "Active Desktop"
-            process_name = "explorer.exe"
+            capture_error = image.info.get("capture_error") if image and isinstance(image.info, dict) else None
+            if capture_error:
+                image = None
+                file_path = None
             raw_controls = []
+            desktop_ctx = None
             try:
                 desktop_ctx = desktop_context_service.get_current_context()
-                if desktop_ctx:
+                if desktop_ctx and (not hwnd or desktop_ctx.window_hwnd == hwnd):
                     window_title = desktop_ctx.window_title or window_title
                     process_name = desktop_ctx.process_name or process_name
                     # DesktopContext model has 'available_targets', legacy or test mocks may have 'available_controls'
@@ -124,7 +136,7 @@ class ScreenUnderstandingEngine:
                 if name:
                     extracted_lines.append(f"{name}: {val}" if val and val != name else name)
 
-                sanitized_ui_elements.append(ctrl)
+                sanitized_ui_elements.append({**ctrl, "current_value": val})
 
             uia_text = "\n".join(extracted_lines)
 
@@ -177,7 +189,8 @@ class ScreenUnderstandingEngine:
                 is_fresh=True,
                 source=source,
                 metadata={
-                    "hwnd": getattr(desktop_ctx, "window_hwnd", 0) if desktop_ctx else (hwnd or 0),
+                    "hwnd": hwnd or getattr(desktop_ctx, "window_hwnd", 0),
+                    "capture_error": capture_error,
                     "ocr_engine": ocr_engine_used,
                     "has_ocr": bool(ocr_text),
                     "has_uia": bool(uia_text),
@@ -211,6 +224,9 @@ class ScreenUnderstandingEngine:
                     "error_diagnosis": None,
                     "model_used": "local_cancellation"
                 }
+
+            if ctx.metadata.get("capture_error") and not ctx.extracted_text:
+                raise RuntimeError("Screen capture was unavailable. Bring the window into view and try again.")
 
             # Build multimodal prompt
             analysis_prompt = (

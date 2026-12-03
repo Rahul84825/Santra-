@@ -201,9 +201,12 @@ class TestTrackCAgenticExecution(unittest.TestCase):
         task.context_data = {"last_search_provider": "google", "last_search_query": "React tutorials"}
         self.planner.last_task = task
 
+        task.context_data["search_results"] = ["https://example.org/one", "https://example.org/two"]
+        self.mock_executor.browser_mgr = MagicMock()
+        self.mock_executor.browser_mgr.open_url.return_value = {"success": True, "message": "Opened link."}
         res = self.planner.open_search_result_followup(index=1)
         self.assertTrue(res["success"])
-        self.assertIn("Google", res["message"])
+        self.mock_executor.browser_mgr.open_url.assert_called_once_with("https://example.org/two")
 
     def test_contextual_followup_switch_provider_to_youtube(self):
         """Follow-up: 'Do the same on YouTube'."""
@@ -257,9 +260,8 @@ class TestTrackCAgenticExecution(unittest.TestCase):
         ctx = {"last_search_provider": "google", "last_search_query": "React tutorials"}
 
         res = self.planner._handle_open_search_result(step, ctx)
-        self.assertTrue(res["success"])
-        self.assertIn("Search results opened in Google", res["message"])
-        self.assertIn("First result is ready in your browser", res["message"])
+        self.assertFalse(res["success"])
+        self.assertIn("No browser search result", res["message"])
         # Must not claim it analyzed video content or clicked DOM elements
         self.assertNotIn("analyzed video content", res["message"].lower())
         self.assertNotIn("clicked element", res["message"].lower())

@@ -1,7 +1,11 @@
 import os
 import time
 import logging
-import psutil
+import re
+try:
+    import psutil
+except ImportError:
+    psutil = None
 from pathlib import Path
 from config import config
 from modules.system import app_control, window_control, system_control, screenshot, permissions
@@ -30,6 +34,7 @@ class CommandExecutor:
         self.content_gen = ContentGenerator(filesystem_mgr=self.filesystem_mgr)
         self.last_created_file = None
         self.last_search_results = []
+        self.last_search_was_web = False
         self.panel_visibility_cb = None
         self.response_registry = response_registry
         logger.info("Command Executor initialized with Full OS Control Layer.")
@@ -219,6 +224,20 @@ class CommandExecutor:
                     return result
                 outcome = CommandOutcome.SUCCESS if success else CommandOutcome.EXECUTION_FAILED
 
+            elif intent == "write_to_notepad":
+                res = file_control.open_text_document(intent_node["text"], self.filesystem_mgr)
+                self.last_created_file = res.get("file_path")
+                success, message = res["success"], res["message"]
+
+            elif intent == "verify_page_loaded":
+                res = self.browser_mgr.cdp.evaluate_script("document.readyState")
+                success = res.get("value") == "complete" and bool(res.get("success"))
+                if success:
+                    message = "The active page has loaded."
+                elif res.get("success"):
+                    message = "The active page is still loading."
+                else:
+                    message = "I could not read the active page. Say 'open Chrome for page inspection' and open the page there."
             elif intent.startswith("typing."):
                 res = self._execute_typing_command(intent_node)
                 self._record_history(intent_node, res)
@@ -229,7 +248,7 @@ class CommandExecutor:
                 self._record_history(intent_node, res)
                 return res
 
-            elif intent.startswith("project."):
+            elif intent.startswith("project.") and intent != "project.inspect":
                 res = self._execute_project_command(intent_node, confirm=confirm)
                 self._record_history(intent_node, res)
                 return res
@@ -237,7 +256,10 @@ class CommandExecutor:
             elif intent in ["open_browser", "browser.launch"]:
                 browser_name = intent_node.get("browser") or target or "chrome"
                 url = intent_node.get("url")
-                res = self.browser_mgr.open_browser(browser_name=browser_name, url=url)
+                if action == "inspect_browser":
+                    res = self.browser_mgr.open_browser(browser_name="chrome", url=url, enable_cdp=True)
+                else:
+                    res = self.browser_mgr.open_browser(browser_name=browser_name, url=url)
                 success = res.get("success", False)
                 message = res.get("message", f"Opened {browser_name.title()} browser.")
                 outcome = CommandOutcome.SUCCESS if success else CommandOutcome.EXECUTION_FAILED
@@ -245,7 +267,7 @@ class CommandExecutor:
             elif intent in ["youtube_search"]:
                 q = intent_node.get("query") or intent_node.get("target") or "trending"
                 b = intent_node.get("browser", "default")
-                res = self.browser_mgr.youtube_search(q, browser=b)
+                res = self.browser_mgr.search(q, provider="youtube", browser_name=b)
                 success = res.get("success", False)
                 message = res.get("message", f"Searching YouTube for '{q}'.")
                 outcome = CommandOutcome.SUCCESS if success else CommandOutcome.EXECUTION_FAILED
@@ -291,6 +313,8 @@ class CommandExecutor:
                         outcome = CommandOutcome.SUCCESS
 
             elif intent == "web_search":
+                self.last_search_results = []
+                self.last_search_was_web = True
                 provider = intent_node.get("provider", "google")
                 query = intent_node.get("query") or intent_node.get("target", "")
                 empty_q = intent_node.get("empty_query", False) or not query or not query.strip()
@@ -545,7 +569,7 @@ class CommandExecutor:
                 
                 if intent == "desktop.get_context":
                     ctx = desktop_context_service.get_current_context(
-                        explicit_destination=target,
+                        explicit_destination=intent_node.get("explicit_destination") or target,
                         allow_ocr=bool(intent_node.get("allow_ocr", False))
                     )
                     success = True
@@ -828,39 +852,13 @@ class CommandExecutor:
                         dest_path, _ = path_resolver.resolve_destination(dest)
                         if dest_path:
                             dest_path.mkdir(parents=True, exist_ok=True)
-                        if rule.get("auto_overwrite", False):
-                            allow_ow = True
-
                     res_fc = file_creator.create_file(filename=fn, destination=dest, content=content, language=lang, allow_overwrite=allow_ow)
-                    if not res_fc.success and (rule.get("strategy") == "atomic_write_fallback" or not res_fc.requires_confirmation):
-                        # Direct atomic fallback write
-                        try:
-                            from core.files.path_resolver import path_resolver
-                            dest_p, _ = path_resolver.resolve_destination(dest)
-                            if not dest_p:
-                                onedrive_desktop = Path.home() / "OneDrive" / "Attachments" / "Desktop"
-                                dest_p = onedrive_desktop if onedrive_desktop.exists() else Path.home() / "Desktop"
-                            dest_p.mkdir(parents=True, exist_ok=True)
-                            target_file = dest_p / fn
-                            temp_target = dest_p / f".tmp_{int(time.time()*1000)}_{fn}"
-                            with open(temp_target, "w", encoding="utf-8") as tf:
-                                tf.write(content)
-                            if target_file.exists():
-                                target_file.unlink()
-                            temp_target.rename(target_file)
-                            success = True
-                            message = f"Created file '{fn}' at {target_file}."
-                            self.last_created_file = str(target_file)
-                            outcome = CommandOutcome.SUCCESS
-                        except Exception as af_err:
-                            success = res_fc.success
-                            message = res_fc.message or str(af_err)
-                            outcome = CommandOutcome.EXECUTION_FAILED
-                    elif res_fc.requires_confirmation:
+                    if res_fc.requires_confirmation:
                         return {
                             "success": False,
                             "outcome": CommandOutcome.PERMISSION_DENIED.value,
                             "message": res_fc.message,
+                            "action": action,
                             "intent": intent,
                             "pending_confirmation": True,
                             "pending_intent": intent_node
@@ -879,6 +877,8 @@ class CommandExecutor:
                 proj_alias = intent_node.get("project_alias")
                 found_records = file_memory_manager.search_files(query=q_search, extension=ext_filter, project_alias=proj_alias)
                 success = True
+                self.last_search_results = [str(record.path) for record in found_records]
+                self.last_search_was_web = False
                 if found_records:
                     rec_list = "\n".join([f"- {r.filename} ({r.path})" for r in found_records[:5]])
                     message = f"Found {len(found_records)} matching files:\n{rec_list}"
@@ -895,7 +895,7 @@ class CommandExecutor:
 
             elif intent in ["project.inspect", "project_management.inspect", "project_inspect"]:
                 from core.files.project_inspector import project_inspector
-                p_path = intent_node.get("project_path") or target or "."
+                p_path = intent_node.get("project_path") or target or self.project_registry.get_current_project()["path"]
                 p_meta = project_inspector.inspect_project(p_path)
                 success = True
                 message = f"Project '{p_meta.name}' uses framework '{p_meta.framework}' and package manager '{p_meta.package_manager}'."
@@ -915,6 +915,8 @@ class CommandExecutor:
                 new_key = intent_node.get("api_key")
                 new_model = intent_node.get("model")
                 new_enabled = intent_node.get("enabled")
+                if not provider_settings_manager.get_provider_config(pid) or not (new_key or new_model or new_enabled is not None):
+                    return {"success": False, "intent": intent, "action": action, "message": "Choose a configured provider and a setting to update."}
                 if new_key:
                     provider_settings_manager.update_provider_key(pid, new_key)
                 if new_model:
@@ -1043,7 +1045,6 @@ class CommandExecutor:
                     if not success:
                         # Fallback: fuzzy match process name stripping .exe or searching window titles
                         target_clean = target.lower().replace(".exe", "").strip()
-                        import psutil
                         for proc in psutil.process_iter(['name', 'pid']):
                             try:
                                 pname = (proc.info.get('name') or '').lower()
@@ -1317,6 +1318,8 @@ class CommandExecutor:
                 message = res.get("content", "")
 
             elif intent in ["local_search", "search_code"]:
+                self.last_search_was_web = False
+                self.last_search_results = []
                 cwd = self.project_registry.get_current_project()["path"]
                 if action == "search_code":
                     res = self.filesystem_mgr.search_content(target or intent_node.get("query", ""), base_dir=cwd)
@@ -1379,6 +1382,9 @@ class CommandExecutor:
                             res = self.filesystem_mgr.open_file(item)
                             success = res.get("success", False)
                             message = res.get("message", f"Opened {Path(item).name}.")
+                    elif self.last_search_was_web:
+                        res = self.browser_mgr.open_search_result(idx)
+                        success, message = res["success"], res["message"]
                     else:
                         success = False
                         message = f"Result number {target} is not available."
@@ -1613,6 +1619,12 @@ class CommandExecutor:
         elif action == "open_file":
             if not target:
                 return False, "No file path specified."
+            if not Path(target).is_absolute():
+                candidate = Path(self.project_registry.get_current_project()["path"]) / target
+                if candidate.is_file():
+                    target = str(candidate)
+                elif self.last_created_file and Path(self.last_created_file).name.casefold() == target.casefold():
+                    target = self.last_created_file
             success = file_control.open_file(target)
             return success, f"Opened file {target}." if success else "Failed to open file."
         elif action == "search_file":
@@ -1756,6 +1768,23 @@ class CommandExecutor:
 
         try:
             # 1. Play Liked Songs
+            if action == "profile":
+                profile = spotify_service.get_profile()
+                return {"success": True, "message": f"Spotify account: {profile.display_name} ({profile.product})."}
+            if action == "replace_playlist":
+                tracks = (intent_node.get("tracks") or "").split()
+                if not tracks or not all(re.fullmatch(r"spotify:track:[A-Za-z0-9]{22}", track) for track in tracks):
+                    return {"success": False, "message": "Specify the replacement tracks as space-separated Spotify track URIs."}
+                if confirm and intent_node.get("playlist_id"):
+                    return spotify_service.replace_playlist_tracks(intent_node["playlist_id"], tracks)
+                playlist = spotify_service.find_playlist_by_name(intent_node.get("playlist_name", ""))
+                if not playlist:
+                    return {"success": False, "message": "I could not find that playlist."}
+                if not confirm:
+                    return {**intent_node, "intent": "spotify_control", "action": action, "playlist_id": playlist.id,
+                            "success": False, "pending_confirmation": True, "is_conversational_confirmation": True,
+                            "message": f"Replace all tracks in {playlist.name} with these {len(tracks)} tracks?"}
+                return spotify_service.replace_playlist_tracks(playlist.id, tracks)
             if action == "play_liked":
                 res = spotify_service.play_liked_songs()
                 return {"success": res.get("success", False), "message": res.get("message", "Playing liked songs on Spotify."), "action": action}
@@ -1876,7 +1905,7 @@ class CommandExecutor:
             elif action == "delete_playlist":
                 p_name = intent_node.get("playlist_name") or target
                 p = spotify_service.find_playlist_by_name(p_name) if p_name else None
-                if not p and spotify_context.active_playlist_id:
+                if not p and not p_name and spotify_context.active_playlist_id:
                     try:
                         p = spotify_service.get_playlist(spotify_context.active_playlist_id)
                     except Exception:
@@ -2026,7 +2055,7 @@ class CommandExecutor:
         if intent == "typing.start":
             mode_str = intent_node.get("mode", "continuous")
             syntax = intent_node.get("code_syntax", "python")
-            mode = TypingMode.CODE if mode_str == "code" else (TypingMode.DRAFT if mode_str == "draft" else TypingMode.CONTINUOUS)
+            mode = TypingMode(mode_str)
             res = typing_coordinator.start_typing(mode=mode, code_syntax=syntax)
         elif intent == "typing.stop":
             res = typing_coordinator.stop_typing()
@@ -2042,7 +2071,7 @@ class CommandExecutor:
             res = typing_coordinator.handle_correction(cmd)
         elif intent == "typing.set_mode":
             mode_str = intent_node.get("mode", "continuous")
-            mode = TypingMode.CODE if mode_str == "code" else (TypingMode.DRAFT if mode_str == "draft" else TypingMode.CONTINUOUS)
+            mode = TypingMode(mode_str)
             res = typing_coordinator.set_mode(mode)
         else:
             res = {"success": False, "message": f"Unknown typing action: {action}"}
@@ -2067,9 +2096,11 @@ class CommandExecutor:
         if intent == "message.prepare":
             text = intent_node.get("text", "")
             app = intent_node.get("target_app") or intent_node.get("target")
-            res = message_workflow_manager.prepare_message(message_text=text, target_app=app)
+            res = message_workflow_manager.prepare_message(message_text=text, target_app=app, destination=intent_node.get("destination"))
+            if res.get("requires_clarification") or res.get("requires_focus"):
+                return {**res, "intent": intent, "action": action}
         elif intent == "message.approve_send":
-            user_utterance = intent_node.get("user_utterance", "yes")
+            user_utterance = intent_node.get("user_utterance", "")
             res = message_workflow_manager.process_approval_response(user_utterance)
         elif intent == "message.cancel":
             res = message_workflow_manager.cancel()
@@ -2093,7 +2124,12 @@ class CommandExecutor:
         from config import BASE_DIR
         intent = intent_node.get("intent", "")
         action = intent_node.get("action", "")
-        root_path = intent_node.get("project_path") or str(BASE_DIR)
+        root_path = intent_node.get("project_path") or self.project_registry.get_current_project()["path"]
+
+        project_name = intent_node.get("project_name") or Path(root_path).resolve().name
+        if intent in {"project.search_code", "project.find_symbol", "project.find_dependencies"}:
+            if not project_context_engine.get_project_overview(project_name):
+                project_context_engine.index_project(root_path, project_name=project_name)
 
         if intent == "project.scan":
             overview = project_context_engine.index_project(root_path)
@@ -2106,7 +2142,7 @@ class CommandExecutor:
 
         elif intent == "project.search_code":
             query = intent_node.get("query", "")
-            matches = project_context_engine.search_code(query)
+            matches = project_context_engine.search_code(query, project_name=project_name)
             if matches:
                 top = matches[:3]
                 snippets = [f"{m['relative_path']}" for m in top]
@@ -2117,7 +2153,7 @@ class CommandExecutor:
 
         elif intent == "project.find_symbol":
             sym = intent_node.get("symbol_name") or intent_node.get("target", "")
-            matches = project_context_engine.find_symbol(sym)
+            matches = project_context_engine.find_symbol(sym, project_name=project_name)
             if matches:
                 m0 = matches[0]
                 msg = f"Symbol '{sym}' is defined as a {m0['symbol_type']} in {m0['relative_path']} at line {m0['line_number']}."
@@ -2127,7 +2163,7 @@ class CommandExecutor:
 
         elif intent == "project.find_dependencies":
             mod = intent_node.get("module_name") or intent_node.get("target", "")
-            deps = project_context_engine.find_dependents(mod)
+            deps = project_context_engine.find_dependents(mod, project_name=project_name)
             if deps:
                 sources = list(set(Path(d["source_file"]).name for d in deps[:5]))
                 msg = f"Module '{mod}' is imported by {len(deps)} locations, including: {', '.join(sources)}."
@@ -2136,12 +2172,12 @@ class CommandExecutor:
             res = {"success": True, "message": msg, "dependencies": deps}
 
         elif intent == "project.create_file":
-            file_path = intent_node.get("file_path", "")
+            file_path = str(Path(root_path) / intent_node.get("file_path", ""))
             content = intent_node.get("content", "")
             res = file_engineer.create_file(file_path, content, overwrite=intent_node.get("overwrite", False))
 
         elif intent == "project.patch_file":
-            file_path = intent_node.get("file_path", "")
+            file_path = str(Path(root_path) / intent_node.get("file_path", ""))
             target_str = intent_node.get("target_content", "")
             repl_str = intent_node.get("replacement_content", "")
             res = file_engineer.apply_patch(file_path, target_str, repl_str)
@@ -2153,6 +2189,12 @@ class CommandExecutor:
         else:
             res = {"success": False, "message": f"Unknown project command: {intent}"}
 
+        if res.get("success") and intent in {"project.create_file", "project.patch_file", "project.rollback_patch"}:
+            changed = res.get("file_path")
+            if changed and Path(changed).is_relative_to(Path(root_path).resolve()) and project_context_engine.get_project_overview(project_name):
+                project_context_engine.update_file(changed, project_name=project_name)
+            if res.get("patch_id") and intent != "project.rollback_patch":
+                res["message"] += f" Patch ID {res['patch_id']}."
         outcome = CommandOutcome.SUCCESS.value if res.get("success") else CommandOutcome.EXECUTION_FAILED.value
         return {
             "success": res.get("success", False),

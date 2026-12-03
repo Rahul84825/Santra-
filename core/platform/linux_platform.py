@@ -4,7 +4,10 @@ import shutil
 import logging
 import subprocess
 import webbrowser
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 from pathlib import Path
 from typing import Tuple, Dict, Any
 

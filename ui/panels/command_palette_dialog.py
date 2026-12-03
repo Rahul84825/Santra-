@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Callable, Any
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QScrollArea, QWidget, QFrame, QGridLayout,
-    QProgressBar, QSplitter
+    QProgressBar, QSplitter, QInputDialog
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QFont, QColor
@@ -227,35 +227,100 @@ class CommandPaletteDialog(QDialog):
         "chatgpt": "open chatgpt",
         "wake": "trigger wake word",
         "open_app": "open notepad",
-        "application.launch": "launch notepad",
+        "application.launch": "launch calculator",
         "close_app": "close notepad",
-        "switch_window": "list open windows",
-        "application.properties": "check application properties",
-        "application.install_dir": "open application install directory",
-        "application.settings": "open application settings",
-        "application.metadata": "application metadata",
-        "application.status": "application status",
+        "switch_window": "switch window to Chrome",
+        "application.properties": "show properties of Chrome",
+        "application.install_dir": "open installation folder of Chrome",
+        "application.settings": "open settings for Chrome",
+        "application.metadata": "show metadata for Chrome",
+        "application.status": "is Chrome installed",
         "application.list_installed": "list installed applications",
-        "application.refresh": "refresh applications",
-        "desktop.get_context": "get screen context",
-        "desktop.enter_text": "type text into search bar",
-        "desktop.search_in_app": "search in this application",
-        "desktop.replace_selection": "replace text",
-        "desktop.send_message": "send message",
-        "open_browser": "open chrome",
-        "open_website": "open google.com",
-        "browser_tab_control": "switch tab",
-        "browser_action": "browser refresh",
-        "web_search": "search python documentation",
-        "youtube_search": "search youtube",
-        "site_search": "search google",
-        "local_search": "find files",
+        "application.refresh": "refresh installed apps",
+        "desktop.get_context": "what is my active window",
+        "desktop.enter_text": "type hello",
+        "desktop.search_in_app": "search for hello in this application",
+        "desktop.replace_selection": "replace selected text with hello",
+        "desktop.send_message": "send this message",
+        "open_browser": "open Chrome",
+        "open_website": "open github.com",
+        "browser_tab_control": "list tabs",
+        "browser_action": "refresh the page",
+        "web_search": "search Google for python",
+        "youtube_search": "search YouTube for jazz",
+        "site_search": "search GitHub for pandas",
+        "local_search": "find files named report",
         "open_search_result": "open first search result",
-        "verify_page_loaded": "check page loaded",
-        "write_to_notepad": "open notepad",
-        "media_control": "check volume",
-        "youtube_control": "youtube play",
-        "spotify_control": "spotify status",
+        "verify_page_loaded": "check if the page loaded",
+        "write_to_notepad": "write hello in Notepad",
+        "media_control": "next track",
+        "youtube_control": "pause youtube",
+        "spotify_control": "what is playing on Spotify",
+        "spotify.playback": "pause Spotify",
+        "spotify.playlist": "create a Spotify playlist called Sunday",
+        "spotify.playlist.delete": "delete Spotify playlist Sunday",
+        "spotify.playlist.replace": "replace tracks in Spotify playlist Sunday with spotify:track:4uLU6hMCjMI75M1A2tKUQC",
+        "spotify.account": "show my Spotify profile",
+        "list_directory": "list files in current directory",
+        "create_folder": "create folder reports",
+        "write_file": "save file notes.txt with content Meeting notes",
+        "read_file": "read file notes.txt",
+        "open_folder": "open downloads",
+        "volume_control": "volume up",
+        "take_screenshot": "take a screenshot",
+        "lock_pc": "lock computer",
+        "sleep_pc": "put my computer to sleep",
+        "restart_pc": "restart computer",
+        "shutdown_pc": "shutdown computer",
+        "system_metrics": "show system metrics",
+        "startup_control": "check startup status",
+        "standby_control": "enter standby",
+        "run_terminal": "run terminal command git status",
+        "check_port": "check port 5000",
+        "switch_project": "switch project to Santra",
+        "draft_content": "draft an email about the meeting",
+        "explain_concept": "explain binary search",
+        "calculate_math": "calculate 25 times 4",
+        "time_date_query": "what time is it",
+        "explain_tool_execution": "explain your last action",
+        "memory_control": "remember my favorite color is blue",
+        "tell_joke": "tell me a joke",
+        "fun_fact": "tell me a fun fact",
+        "playful_roast": "roast me",
+        "set_personality": "be professional",
+        "dynamic_help": "what can you do",
+        "workspace.launch": "launch study workspace",
+        "power.scheme": "show power plan",
+        "battery.status": "what is my battery percentage",
+        "screen.analyze": "analyze my screen",
+        "screen.explain": "explain the second point on my screen",
+        "files.create": "create a file called notes.txt on desktop",
+        "files.search": "find file notes.txt",
+        "files.open": "open file notes.txt",
+        "project.inspect": "inspect current project",
+        "ai.get_providers": "list ai providers",
+        "ai.update_provider": "set ollama provider model to llama3",
+        "ai.cache_stats": "show ai cache stats",
+        "ai.clear_cache": "clear ai cache",
+        "ai.forget_cache": "forget cached response for pandas",
+        "panel_visibility": "show your panel",
+        "typing.start": "start voice typing",
+        "typing.stop": "stop voice typing",
+        "typing.pause": "pause voice typing",
+        "typing.resume": "resume voice typing",
+        "typing.feed_speech": "dictate hello world",
+        "typing.correct": "undo last insertion",
+        "message.prepare": "prepare a message saying hello",
+        "message.approve_send": "approve sending the message",
+        "message.cancel": "cancel message draft",
+        "project.scan": "scan current project",
+        "project.explain": "explain current project",
+        "project.search_code": "search project code for main",
+        "project.find_symbol": "find symbol main",
+        "project.find_dependencies": "find dependencies of config",
+        "project.create_file": "create project file example.py with content print(1)",
+        "project.patch_file": "patch project file example.py replacing alpha with beta",
+        "project.rollback_patch": "rollback project patch PATCH_ID",
     }
 
     def __init__(self, parent=None, callbacks: dict = None, on_command_submit: Optional[Callable[[str], None]] = None):
@@ -443,7 +508,7 @@ class CommandPaletteDialog(QDialog):
             self.cards.append(card)
 
         # 2. Add Authoritative Capabilities from tool_registry
-        for tool in tool_registry.list_all_tools()[:30]:  # Top representative tools
+        for tool in tool_registry.list_all_tools():
             cat_tag = "SYSTEM"
             c_low = tool.category.lower()
             if "browser" in c_low or "search" in c_low:
@@ -572,13 +637,19 @@ class CommandPaletteDialog(QDialog):
                 tool_bare = action_key.replace("tool:", "")
                 phrase = self.TOOL_DISPATCH_PHRASES.get(tool_bare, self.TOOL_DISPATCH_PHRASES.get(action_key, command_title))
 
-                self.on_command_submit(phrase)
-                record.status = CommandLifecycleState.SUCCEEDED
-                record.completion_time = time.time()
-                record.result_summary = f"Dispatched phrase: {phrase}"
-                if matching_card:
-                    matching_card.set_lifecycle_state(CommandLifecycleState.SUCCEEDED, "Dispatched")
-                self.lbl_footer_status.setText(f"✓ Dispatched command: '{phrase}'")
+                if action_key.startswith("tool:"):
+                    phrase, accepted = QInputDialog.getText(self, command_title, "Command to run", text=phrase)
+                    if not accepted or not phrase.strip():
+                        record.status = CommandLifecycleState.CANCELLED
+                        record.completion_time = time.time()
+                        if matching_card:
+                            matching_card.set_lifecycle_state(record.status)
+                        self.lbl_footer_status.setText("Command cancelled.")
+                        return
+                self.accept()
+                self.on_command_submit(phrase.strip())
+                record.status = CommandLifecycleState.QUEUED
+                record.result_summary = "Submitted to the command processor"
             else:
                 record.status = CommandLifecycleState.FAILED
                 record.error_details = "No execution handler wired for action"

@@ -48,6 +48,8 @@ class PanelVisibilityController(QObject):
 
         if act in ("show", "show_panel", "restore", "restore_hud", "open", "open_panel", "show_santra", "open_santra"):
             self.show_panel()
+        elif act in ("hide_immediate", "hide_instant"):
+            self.hide_panel(immediate=True)
         elif act in ("hide", "hide_panel", "minimize", "send_to_tray"):
             self.hide_panel()
         elif act in ("toggle", "toggle_panel"):
@@ -105,14 +107,17 @@ class PanelVisibilityController(QObject):
         except Exception as e:
             logger.error(f"[PANEL_CONTROLLER] Failed to show panel: {e}", exc_info=True)
 
-    def hide_panel(self):
+    def hide_panel(self, immediate: bool = False):
         """Hides the panel to tray without destroying state or terminating the assistant."""
         if not self.window:
             return
 
         if hasattr(self.window, "hide_hud"):
             try:
-                self.window.hide_hud()
+                if immediate:
+                    self.window.hide_hud(immediate=True)
+                else:
+                    self.window.hide_hud()
                 return
             except Exception as he:
                 logger.debug(f"[PANEL_CONTROLLER] hide_hud notice: {he}")
@@ -148,8 +153,8 @@ class PanelVisibilityController(QObject):
                 primary = QGuiApplication.primaryScreen()
                 if primary:
                     avail = primary.availableGeometry()
-                    w = max(self.window.width(), 960)
-                    h = max(self.window.height(), 620)
+                    w = min(avail.width() - 24, max(self.window.width(), 640))
+                    h = min(avail.height() - 40, max(self.window.height(), 520))
                     x = avail.x() + max(0, (avail.width() - w) // 2)
                     y = avail.y() + max(0, (avail.height() - h) // 2)
                     self.window.setGeometry(x, y, w, h)

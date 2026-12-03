@@ -4,7 +4,10 @@ import time
 import socket
 import platform
 import logging
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 from typing import Dict, Any
 
 logger = logging.getLogger("Jarvis.SystemInfoProvider")

@@ -3,7 +3,10 @@ import time
 import queue
 import logging
 import threading
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 from core.lazy_loader import lazy_import

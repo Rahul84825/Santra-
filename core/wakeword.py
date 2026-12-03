@@ -3,7 +3,10 @@ import time
 import logging
 import threading
 import queue
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from abc import ABC, abstractmethod
 from typing import Optional, List
 from config import config
@@ -155,7 +158,7 @@ class OpenWakeWordDetector(WakeWordDetector):
 
         # Audio queue and shared buffer
         self._audio_queue = queue.Queue(maxsize=100)
-        self._audio_buffer = np.array([], dtype=np.int16)
+        self._audio_buffer = np.array([], dtype=np.int16) if np is not None else []
         self._debounce_until = 0.0
         self._external_feed_active = False
         self._last_external_feed_time = 0.0
@@ -163,7 +166,7 @@ class OpenWakeWordDetector(WakeWordDetector):
         # Pre-check engine availability
         self._verify_engine_readiness()
 
-    def feed_pcm_frame(self, pcm_frame: np.ndarray):
+    def feed_pcm_frame(self, pcm_frame):
         """Feeds external 16kHz 16-bit PCM audio samples directly into the detector queue.
         Allows sharing the microphone stream with SpeechListener without opening a conflicting stream.
         """
@@ -182,7 +185,7 @@ class OpenWakeWordDetector(WakeWordDetector):
                     self._audio_queue.get_nowait()
                 except Exception:
                     break
-            self._audio_buffer = np.array([], dtype=np.int16)
+            self._audio_buffer = np.array([], dtype=np.int16) if np is not None else []
             self._debounce_until = time.time() + 0.35
             logger.info("[OpenWakeWord] Buffer flushed for audio device hot-swap.")
 
@@ -193,6 +196,10 @@ class OpenWakeWordDetector(WakeWordDetector):
 
     def _verify_engine_readiness(self):
         """Verifies whether openwakeword library and models can be loaded."""
+        if np is None:
+            self._model_ready = False
+            self._diagnostic = "numpy package not available. Install numpy or use mock engine."
+            return
         try:
             import openwakeword
             from openwakeword.model import Model
@@ -207,7 +214,7 @@ class OpenWakeWordDetector(WakeWordDetector):
                 try:
                     logger.info("Attempting auto-download of openwakeword default models...")
                     import openwakeword.utils
-                    openwakeword.utils.download_models()
+                    openwakeword.utils.download_models(model_names=['hey_jarvis'])
                     self._model = Model(wakeword_models=models, inference_framework="onnx")
                     self._model_ready = True
                     self._diagnostic = f"OpenWakeWord ready with ONNX models: {list(self._model.models.keys())}."
@@ -614,7 +621,7 @@ class SantraWakeWordDetector(WakeWordDetector):
         MIN_SPEECH_FRAMES = 3
 
         while self._running:
-            is_externally_fed = self._external_feed_active and (time.time() - self._last_external_feed_time < 3.0)
+            is_externally_fed = self._external_feed_active and (time.time() - self._last_external_feed_time < 15.0)
 
             if is_externally_fed:
                 if stream is not None:
@@ -692,7 +699,7 @@ class SantraWakeWordDetector(WakeWordDetector):
                     self._silence_frames = 0
                 else:
                     if self._speech_frames > 0:
-                        self._silence_frames += 1
+                        self._silence_frames += len(samples) / 1280
                         # If silence follows speech (3 frames approx 240ms) or buffer reaches max window
                         if self._silence_frames >= 3 or len(self._speech_buffer) >= MAX_BUFFER_BYTES:
                             # Safely extract speech burst as immutable bytes and reset buffer immediately
@@ -747,7 +754,7 @@ class SantraWakeWordDetector(WakeWordDetector):
                                                 if self._callback:
                                                     threading.Thread(
                                                         target=self._callback,
-                                                        args=("santra",),
+                                                        args=(transcript,),
                                                         name="SantraWakeCallback",
                                                         daemon=True
                                                     ).start()

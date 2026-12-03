@@ -309,7 +309,7 @@ class KnowledgeExplorer:
         results = self.storage.search_knowledge_bm25(
             query=query,
             limit=top_k,
-            allowed_statuses=("VERIFIED", "UNVERIFIED")
+            allowed_statuses=("VERIFIED",)
         )
 
         # Enforce character budget cap so prompts never bloat

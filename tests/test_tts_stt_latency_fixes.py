@@ -92,6 +92,7 @@ class TestVoicePipelineRegression(unittest.TestCase):
         prov_mock = MagicMock()
         prov_mock.get_name.return_value = "Mock Provider"
         prov_mock.synthesize_to_file.return_value = dummy_wav
+        manager._active_provider_key = "edge"
         manager._providers["edge"] = prov_mock
 
         events = []
@@ -126,6 +127,7 @@ class TestVoicePipelineRegression(unittest.TestCase):
         prov_mock = MagicMock()
         prov_mock.get_name.return_value = "Mock Provider"
         prov_mock.synthesize_to_file.return_value = dummy_wav
+        manager._active_provider_key = "edge"
         manager._providers["edge"] = prov_mock
 
         stopped_fired = []
@@ -170,6 +172,7 @@ class TestVoicePipelineRegression(unittest.TestCase):
         Path(dummy_wav).write_bytes(b"RIFFdummywav")
         fallback_mock.synthesize_to_file.return_value = dummy_wav
 
+        manager._active_provider_key = "edge"
         manager._providers["edge"] = primary_mock
         manager._providers["sapi"] = fallback_mock
 
@@ -181,7 +184,8 @@ class TestVoicePipelineRegression(unittest.TestCase):
 
             primary_mock.synthesize_to_file.assert_called_once()
             fallback_mock.synthesize_to_file.assert_called_once()
-            mock_play.assert_called_once_with(dummy_wav)
+            mock_play.assert_called_once()
+            self.assertEqual(mock_play.call_args.args[0], dummy_wav)
 
     # 9. TTS interruption
     def test_09_tts_interruption(self):
@@ -213,6 +217,7 @@ class TestVoicePipelineRegression(unittest.TestCase):
         Path(dummy_wav).write_bytes(b"RIFFdummycache")
         mock_prov.synthesize_to_file.return_value = dummy_wav
 
+        manager._active_provider_key = "edge"
         manager._providers["edge"] = mock_prov
 
         with patch.object(manager, "_play_audio_file"):

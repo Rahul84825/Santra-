@@ -6,7 +6,10 @@ import shutil
 import logging
 import subprocess
 import webbrowser
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 from pathlib import Path
 from typing import Tuple, Dict, Any, Optional
 
@@ -231,7 +234,7 @@ class WindowsPlatform(BasePlatform):
             ],
             "valorant": [
                 Path(os.environ.get("ProgramData", "C:\\ProgramData")) / "Riot Games" / "RiotClientInstalls.json",
-                Path(os.environ.get("USERPROFILE", "C:\\Users\\activ")) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",
+                Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",
                 Path("C:\\Riot Games\\Riot Client\\RiotClientServices.exe"),
             ],
             "control_center": [
@@ -315,7 +318,7 @@ class WindowsPlatform(BasePlatform):
 
         if not rc_exe:
             for p in [
-                Path(os.environ.get("USERPROFILE", "C:/Users/activ")) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",
+                Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Riot Games" / "Riot Client" / "RiotClientServices.exe",
                 Path("C:/Riot Games/Riot Client/RiotClientServices.exe"),
                 Path("D:/Riot Games/Riot Client/RiotClientServices.exe")
             ]:

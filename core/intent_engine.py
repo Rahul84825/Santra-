@@ -200,6 +200,11 @@ class IntentEngine:
                 "fallback_message": "I didn't catch that. Please speak again."
             }
 
+        from core.explicit_commands import explicit_command
+        explicit = explicit_command(raw_text or text)
+        if explicit:
+            return explicit
+
         effective_raw = raw_text or text
         raw_text = effective_raw.strip() if effective_raw else ""
         if normalized:

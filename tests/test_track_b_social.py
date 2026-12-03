@@ -363,7 +363,8 @@ class TestRuntimeExecutionAndMultiCommandIntegration(unittest.TestCase):
 
     def test_single_command_identity_dispatch(self):
         from core.jarvis_runtime import JarvisRuntime
-        runtime = JarvisRuntime.__new__(JarvisRuntime)
+        with patch("core.jarvis_runtime.SpeechListener"):
+            runtime = JarvisRuntime()
         runtime.response_manager = MagicMock()
         runtime.conversation_manager = MagicMock()
         runtime.conversation_manager.get_context.return_value = {}
@@ -378,7 +379,8 @@ class TestRuntimeExecutionAndMultiCommandIntegration(unittest.TestCase):
 
     def test_single_command_joke_dispatch(self):
         from core.jarvis_runtime import JarvisRuntime
-        runtime = JarvisRuntime.__new__(JarvisRuntime)
+        with patch("core.jarvis_runtime.SpeechListener"):
+            runtime = JarvisRuntime()
         runtime.response_manager = MagicMock()
         runtime.conversation_manager = MagicMock()
         runtime.conversation_manager.get_context.return_value = {}
@@ -392,7 +394,8 @@ class TestRuntimeExecutionAndMultiCommandIntegration(unittest.TestCase):
 
     def test_single_command_personality_dispatch(self):
         from core.jarvis_runtime import JarvisRuntime
-        runtime = JarvisRuntime.__new__(JarvisRuntime)
+        with patch("core.jarvis_runtime.SpeechListener"):
+            runtime = JarvisRuntime()
         runtime.response_manager = MagicMock()
         runtime.conversation_manager = MagicMock()
         runtime.conversation_manager.get_context.return_value = {}

@@ -146,7 +146,8 @@ class TestScreenUnderstanding(unittest.TestCase):
 
         self.assertEqual(len(captured_results), 1)
         self.assertEqual(captured_results[0]["summary"], "Shared Analysis Summary")
-        mock_explain_engine.explain.assert_called_with("Explain my screen", provider_manager=mock_prov_mgr)
+        mock_explain_engine.explain.assert_called_with("Explain my screen", provider_manager=mock_prov_mgr,
+                                                     force_fresh_capture=False, capture_target=CaptureTarget.ACTIVE_WINDOW)
 
         # B. Voice Trigger Path (executor calls explain_engine directly)
         voice_result = mock_explain_engine.explain("Explain my screen", provider_manager=mock_prov_mgr)

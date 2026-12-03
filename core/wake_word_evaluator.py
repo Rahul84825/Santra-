@@ -12,7 +12,10 @@ import os
 import time
 import json
 import math
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 import logging
 from typing import Dict, Any, List, Tuple
 from dataclasses import dataclass, asdict

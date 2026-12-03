@@ -44,7 +44,8 @@ class TestSpeechTranscriber(unittest.TestCase):
         
         # Assertions
         self.assertEqual(text, "Hello this is Jarvis.")
-        initial_prompt = "Jarvis, open VS Code, YouTube, Chrome, Spotify, Notepad, Calculator, lock computer, take a screenshot, calculate, system status, shutdown, restart, volume up, volume down, mute, unmute, minimize, maximize, what time is it, what is the date, search google, play music."
+        initial_prompt = transcriber.build_contextual_prompt()
+        self.assertIn("Santra", initial_prompt)
         mock_model_instance.transcribe.assert_called_once_with(
             "dummy_file.wav",
             beam_size=getattr(config, "whisper_beam_size", 1),
@@ -53,7 +54,8 @@ class TestSpeechTranscriber(unittest.TestCase):
             language="en",
             initial_prompt=initial_prompt,
             condition_on_previous_text=False,
-            vad_filter=False
+            vad_filter=False,
+            compression_ratio_threshold=2.4
         )
 
     @patch('pathlib.Path.exists')

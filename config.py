@@ -5,9 +5,11 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # Base Directories
-BASE_DIR = Path(__file__).parent.resolve()
+BASE_DIR = Path(__file__).resolve().parent
 LOGS_DIR = BASE_DIR / "logs"
 MEMORY_DIR = BASE_DIR / "memory"
+DATA_DIR = BASE_DIR / "data"
+CONFIG_DIR = BASE_DIR / "config"
 
 # Ensure crucial directories exist on module import
 LOGS_DIR.mkdir(exist_ok=True)
@@ -63,8 +65,8 @@ class Config:
         self.microphone_device = os.environ.get("MICROPHONE_DEVICE", None)
         self.debug_audio = os.environ.get("JARVIS_DEBUG_AUDIO", os.environ.get("DEBUG_AUDIO", "false")).lower() in ["true", "1", "yes"]
         self.vad_threshold = 0.015         # VAD energy threshold (float 0.0 to 1.0)
-        self.silence_duration = 0.8        # Seconds of silence to wait before finalizing speech (fast 800ms response)
-        self.max_duration = 5.0            # Max recording duration cap in seconds
+        self.silence_duration = 1.1        # Seconds of silence to wait before finalizing speech between spoken phrases
+        self.max_duration = 15.0            # Max recording duration cap in seconds
         self.enable_wake_chime = True      # Enable acoustic earcon chime acknowledging wake word
         self.wake_chime_volume = 1.0       # Volume scalar for wake chime
         
@@ -86,7 +88,7 @@ class Config:
         self.links_path = str(BASE_DIR / "config" / "links.json")
         
         # Logging Settings
-        self.log_file = str(LOGS_DIR / "jarvis.log")
+        self.log_file = str(LOGS_DIR / "santra.log")
         self.log_level = "DEBUG"
 
         # AI Provider Settings (Options: "none", "local", "openrouter", "cerebras", "gemini", "openai", "nvidia")
@@ -108,8 +110,8 @@ class Config:
         self.nvidia_max_retries = 1
         
         # Whisper model size, beam size, device, and acceleration
-        self.whisper_model_size = "base"
-        self.whisper_beam_size = 1
+        self.whisper_model_size = "small"
+        self.whisper_beam_size = 3
         self.whisper_device = "auto"  # Options: "auto", "cuda", "cpu"
         self.whisper_compute_type = "auto"  # Options: "auto", "float16", "int8_float16", "int8"
         self.model_idle_timeout_sec = 600.0  # Seconds before unloading idle heavy model (0 to disable)
@@ -161,6 +163,28 @@ class Config:
                 if getattr(self, "wakeword_engine", "") == "openwakeword" and not getattr(self, "openwakeword_model_path", ""):
                     # Default to native santra engine when model path not set
                     self.wakeword_engine = "santra"
+
+                # Normalize and ensure 100% path portability against BASE_DIR
+                def _normalize_repo_path(val: str, default_path: Path) -> str:
+                    if not val or not isinstance(val, str):
+                        return str(default_path)
+                    clean_str = val.replace("\\", "/")
+                    if "desktop/jarvis" in clean_str.lower() or "c:/users/activ" in clean_str.lower():
+                        for marker in ("memory", "logs", "config", "data"):
+                            if f"/{marker}/" in clean_str.lower() or clean_str.lower().endswith(f"/{marker}"):
+                                rel_sub = clean_str.lower().split(marker, 1)[1].lstrip("/")
+                                return str((BASE_DIR / marker / rel_sub).resolve())
+                        return str(default_path)
+                    p = Path(val)
+                    if not p.is_absolute():
+                        return str((BASE_DIR / p).resolve())
+                    return str(p.resolve())
+
+                self.db_conversations = _normalize_repo_path(getattr(self, "db_conversations", ""), MEMORY_DIR / "conversations.db")
+                self.db_tasks = _normalize_repo_path(getattr(self, "db_tasks", ""), MEMORY_DIR / "tasks.db")
+                self.links_path = _normalize_repo_path(getattr(self, "links_path", ""), CONFIG_DIR / "links.json")
+                self.log_file = _normalize_repo_path(getattr(self, "log_file", ""), LOGS_DIR / "santra.log")
+
             except Exception as e:
                 print(f"[Config] Error loading config.json: {e}")
 
@@ -172,12 +196,22 @@ class Config:
                 'nvidia_api_key', 'openai_api_key', 'gemini_api_key',
                 'openrouter_api_key', 'cerebras_api_key', 'porcupine_api_key'
             }
+            path_keys = {'db_conversations', 'db_tasks', 'links_path', 'log_file'}
             data = {}
             for k, v in self.__dict__.items():
                 if k == 'config_path':
                     continue
                 if k in sensitive_keys:
                     data[k] = ""
+                elif k in path_keys and isinstance(v, str):
+                    try:
+                        p = Path(v).resolve()
+                        if BASE_DIR in p.parents or p == BASE_DIR:
+                            data[k] = str(p.relative_to(BASE_DIR)).replace("\\", "/")
+                        else:
+                            data[k] = v
+                    except Exception:
+                        data[k] = v
                 else:
                     data[k] = v
             with open(self.config_path, 'w', encoding='utf-8') as f:

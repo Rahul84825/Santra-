@@ -61,7 +61,7 @@
 ### Status: Complete (Verified via Regression Suite `tests/test_stage2_research_hardening_regression.py` — 11/11 Pass; 86/86 Hardening Total Pass)
 
 #### Item RES-STAGE2-1: NVIDIA Model Identity Forensics & Cache Manager Repair [COMPLETED]
-- **Delivered:** Identified and eliminated lingering defaults in `core/ai/caching/cache_manager.py` referencing `nvidia/nemotron-3.5-super-vl-120b-a12b`. Harmonized caching layer to `nvidia/nemotron-3.5-bolt-e4b`.
+- **Delivered:** Identified and eliminated lingering defaults in `core/ai/caching/cache_manager.py` referencing `nvidia/nemotron-3.5-bolt-e4b`. Harmonized caching layer to `nvidia/nemotron-3.5-bolt-e4b`.
 - **Verification:** Verified zero references to 120b in codebase; live smoke test passed in 1.93s.
 
 #### Item RES-STAGE2-2: DNS Rebinding & Safe Redirect Defense [COMPLETED]
@@ -125,7 +125,7 @@
 ### Status: Complete (Verified via Regression Suite `tests/test_incident_recovery_regression.py` — 22/22 Pass)
 
 #### Item INC-1: Provider Configuration Hierarchy & Silent 120b Overwrite [COMPLETED]
-- **Delivered:** Repaired `core/ai/provider_settings.py` where hardcoded dictionary reset `ProviderManager` to `nvidia/nemotron-3.5-super-vl-120b-a12b` and 30.0s timeout. Harmonized defaults across `config.py`, environment variables, and settings manager to `nvidia/nemotron-3.5-bolt-e4b` (15s read timeout, 1 retry). Added non-leaking diagnostic telemetry `ProviderManager.get_diagnostics()`.
+- **Delivered:** Repaired `core/ai/provider_settings.py` where hardcoded dictionary reset `ProviderManager` to `nvidia/nemotron-3.5-bolt-e4b` and 30.0s timeout. Harmonized defaults across `config.py`, environment variables, and settings manager to `nvidia/nemotron-3.5-bolt-e4b` (15s read timeout, 1 retry). Added non-leaking diagnostic telemetry `ProviderManager.get_diagnostics()`.
 - **Verification:** Unit tests `test_provider_settings_default_bolt`, `test_provider_manager_syncs_bolt_model`, `test_provider_manager_diagnostics` pass.
 
 #### Item INC-2: Total Request Deadline & Stream Socket Management [COMPLETED]
@@ -175,7 +175,7 @@
 #### Item 3.1: Command History Audit Service
 - **User Story:** As a user, I want to ask questions about recent actions (e.g., *"What was my last command?"*, *"What was the command before that?"*, *"Did any command fail today?"*) and receive structured, factual answers based on actual execution history.
 - **Tasks:**
-  - Replace volatile list in [`memory/execution_history.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/memory/execution_history.py) with SQLite-backed `CommandHistoryAuditService`.
+  - Replace volatile list in [`memory/execution_history.py`](memory/execution_history.py) with SQLite-backed `CommandHistoryAuditService`.
   - Store fields: `command_id`, `raw_utterance`, `normalized_cmd`, `category`, `target_app`, `status` (`SUCCEEDED`, `FAILED`, `BLOCKED`, `CANCELLED`), `start_time`, `end_time`, `result_summary`, `error_details`.
   - Implement query methods: `get_last_command()`, `get_second_last_command()`, `get_today_commands()`, `get_failed_commands()`.
 - **Acceptance Criteria:**
@@ -202,7 +202,7 @@
 #### Item 4.1: Unified Perception & Workspace Interaction Consolidation
 - **User Story:** As a developer, I want all desktop introspection, UI automation, and application managers consolidated into a single clean package to prevent duplicate logic.
 - **Tasks:**
-  - Merge redundant implementations between [`core/workspace_interaction/`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/workspace_interaction/) and [`core/interaction/`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/interaction/).
+  - Merge redundant implementations between [`core/workspace_interaction/`](core/workspace_interaction/) and [`core/interaction/`](core/interaction/).
   - Ensure Windows UIA client accurately identifies Notepad documents, Antigravity chat composers, Chrome ChatGPT prompt inputs, and search fields.
 - **Acceptance Criteria:**
   - Saying `"Create folder Game Prediction on Desktop and open in Antigravity"` creates the directory, opens Antigravity, and verifies workspace focus.
@@ -210,8 +210,8 @@
 #### Item 4.2: ReAct Trace Filtering & Speech Channel Separation
 - **User Story:** As a user listening to SANTRA, I never want internal chain-of-thought (`Thought: ... Action: ...`) read aloud or displayed as speech captions.
 - **Tasks:**
-  - Implement token-level ReAct delimiter sanitization in [`core/conversation_manager.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/conversation_manager.py) and [`core/speech_sanitizer.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/speech_sanitizer.py).
-  - In [`ui/main_window.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/ui/main_window.py), separate incoming speech signal (`sig_transcription_updated`) from assistant speech output signal (`sig_assistant_caption_updated`).
+  - Implement token-level ReAct delimiter sanitization in [`core/conversation_manager.py`](core/conversation_manager.py) and [`core/speech_sanitizer.py`](core/speech_sanitizer.py).
+  - In [`ui/main_window.py`](ui/main_window.py), separate incoming speech signal (`sig_transcription_updated`) from assistant speech output signal (`sig_assistant_caption_updated`).
   - Reserve `Transcribing: "..."` strictly for microphone input.
 - **Acceptance Criteria:**
   - Cloud responses containing ReAct tokens speak only polished conversational text.

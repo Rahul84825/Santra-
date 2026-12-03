@@ -19,8 +19,19 @@ try:
     WIN32_AVAILABLE = True
 except ImportError:
     win32gui = None
-    win32process = None
-    win32con = None
+    class _MockWin32Process:
+        @staticmethod
+        def GetWindowThreadProcessId(hwnd):
+            try:
+                import win32process as wp
+                return wp.GetWindowThreadProcessId(hwnd)
+            except Exception:
+                return (0, 0)
+    win32process = _MockWin32Process()
+    class _MockWin32Con:
+        GWL_EXSTYLE = -20
+        WS_EX_TOOLWINDOW = 0x00000080
+    win32con = _MockWin32Con()
     WIN32_AVAILABLE = False
     logger.warning("[SCREEN_PERCEPTION] win32gui not installed; window enumeration running in degraded mode.")
 
@@ -112,9 +123,9 @@ def is_overlay_or_ignored_window(hwnd_or_ctrl: Any) -> bool:
                     if not title:
                         return True
                     title_lower = title.lower()
-                    if any(k in title_lower for k in ("nvidia geforce overlay", "geforce overlay", "santra", "jarvis")):
+                    if any(k in title_lower for k in ("nvidia geforce overlay", "geforce overlay")):
                         return True
-                    if title in ["Program Manager", "Taskbar", "Settings", "Windows Input Experience"]:
+                    if title in ["Program Manager", "Taskbar", "Windows Input Experience"]:
                         return True
                 except Exception:
                     pass
@@ -142,9 +153,9 @@ def is_overlay_or_ignored_window(hwnd_or_ctrl: Any) -> bool:
         if not name.strip():
             return True
         name_lower = name.strip().lower()
-        if any(k in name_lower for k in ("nvidia geforce overlay", "geforce overlay", "santra", "jarvis")):
+        if any(k in name_lower for k in ("nvidia geforce overlay", "geforce overlay")):
             return True
-        if name in ["Program Manager", "Taskbar", "Settings", "Windows Input Experience"]:
+        if name in ["Program Manager", "Taskbar", "Windows Input Experience"]:
             return True
 
     except Exception as e:
@@ -211,6 +222,14 @@ def get_top_visible_window() -> Tuple[Optional[int], str]:
 
 def get_effective_foreground_window() -> Any:
     """Gets the active foreground application window, automatically bypassing SANTRA's HUD and OS/GPU overlays."""
+    if UIA_AVAILABLE and auto is not None:
+        try:
+            foreground = auto.GetForegroundControl()
+            if foreground and not is_overlay_or_ignored_window(foreground):
+                return foreground
+        except Exception as error:
+            logger.debug("Foreground accessibility lookup failed: %s", error)
+
     # 1. Prefer Win32 EnumWindows to discover the topmost visible non-overlay application
     top_hwnd, top_title = get_top_visible_window()
     if top_hwnd:
@@ -240,15 +259,12 @@ def get_effective_foreground_window() -> Any:
     # 2. Fallback to UIA GetForegroundControl (e.g. in unit test mocks or headless sessions)
     if UIA_AVAILABLE and auto is not None:
         try:
-            fg = auto.GetForegroundControl()
-            if fg and not is_overlay_or_ignored_window(fg):
-                return fg
             root = auto.GetRootControl()
             if root:
                 for child in root.GetChildren():
                     if not is_overlay_or_ignored_window(child):
                         return child
-            return fg
+            return None
         except Exception as e:
             logger.debug(f"[SCREEN_PERCEPTION] get_effective_foreground_window fallback notice: {e}")
             return None
@@ -282,7 +298,7 @@ def find_active_input_box(timeout_sec: float = 0.5) -> Tuple[bool, Optional[Dict
     # 1. Check if the currently focused element is directly an editable input
     try:
         focused = auto.GetFocusedControl()
-        if focused and _is_editable_control(focused):
+        if focused and _is_editable_control(focused, window_title=window_title):
             bbox = _extract_bounding_box(focused)
             if bbox and bbox.get("width", 0) > 0 and bbox.get("height", 0) > 0:
                 logger.info(f"[SCREEN_PERCEPTION] Found focused editable control '{focused.Name}' in '{window_title}' at {bbox}")
@@ -292,7 +308,7 @@ def find_active_input_box(timeout_sec: float = 0.5) -> Tuple[bool, Optional[Dict
 
     # 2. Search foreground window's UI subtree for the most prominent editable control
     try:
-        candidate_box = _search_editable_descendant(fg_win, max_depth=6)
+        candidate_box = _search_editable_descendant(fg_win, max_depth=10, window_title=window_title)
         if candidate_box:
             logger.info(f"[SCREEN_PERCEPTION] Grounded input box in '{window_title}' at {candidate_box}")
             return True, candidate_box, window_title
@@ -302,24 +318,38 @@ def find_active_input_box(timeout_sec: float = 0.5) -> Tuple[bool, Optional[Dict
     return False, None, window_title
 
 
-def _is_editable_control(ctrl: Any) -> bool:
+def _is_editable_control(ctrl: Any, window_title: str = "") -> bool:
     """Checks whether a UI Automation control is an editable text field or document."""
     if not ctrl:
         return False
     try:
-        # Check ControlTypeName string
+        ctrl_name = (getattr(ctrl, "Name", "") or "").lower()
+        ctrl_aid = (getattr(ctrl, "AutomationId", "") or "").lower()
+        combined = f"{ctrl_name} {ctrl_aid}"
+
+        # Ignore browser chrome bars unless the user focused them directly
+        if any(ignored in combined for ignored in ("address and search", "omnibox", "search tabs")):
+            return False
+
+        # Reject huge whole-page browser RootWebArea DocumentControls (not real text boxes)
         type_name = getattr(ctrl, "ControlTypeName", "")
+        type_id = getattr(ctrl, "ControlType", None)
+        is_browser_win = any(b in (window_title or "").lower() for b in ("chrome", "edge", "brave", "firefox", "chatgpt"))
+        if is_browser_win and (type_name == "DocumentControl" or type_id == 50030):
+            bbox = _extract_bounding_box(ctrl)
+            if ctrl_aid == "rootwebarea" or (bbox and bbox.get("height", 0) > 320 and "prompt-textarea" not in ctrl_aid):
+                return False
+
+        # Check ControlTypeName string
         if type_name in EDITABLE_CONTROL_TYPE_NAMES:
             return True
 
         # Check ControlTypeId integer
-        type_id = getattr(ctrl, "ControlType", None)
         if type_id in EDITABLE_CONTROL_TYPE_IDS:
             return True
 
         # Check patterns (ValuePattern or TextPattern indicates editable/text capability)
         if hasattr(ctrl, "IsValuePatternAvailable") and ctrl.IsValuePatternAvailable():
-            # Ensure it is not read-only
             try:
                 val_pat = ctrl.GetValuePattern()
                 if val_pat and not getattr(val_pat, "IsReadOnly", False):
@@ -327,7 +357,7 @@ def _is_editable_control(ctrl: Any) -> bool:
             except Exception:
                 pass
 
-        if hasattr(ctrl, "IsTextPatternAvailable") and ctrl.IsTextPatternAvailable():
+        if hasattr(ctrl, "IsTextPatternAvailable") and ctrl.IsTextPatternAvailable() and not is_browser_win:
             return True
 
     except Exception:
@@ -364,20 +394,20 @@ def _extract_bounding_box(ctrl: Any) -> Optional[Dict[str, int]]:
         return None
 
 
-def _search_editable_descendant(parent: Any, max_depth: int = 5) -> Optional[Dict[str, int]]:
+def _search_editable_descendant(parent: Any, max_depth: int = 10, window_title: str = "") -> Optional[Dict[str, int]]:
     """Traverses child controls breadth-first to locate an editable control."""
     if not parent:
         return None
 
     queue = [(parent, 0)]
     visited_count = 0
-    max_elements = 40
+    max_elements = 150
 
     while queue and visited_count < max_elements:
         current, depth = queue.pop(0)
         visited_count += 1
 
-        if depth > 0 and _is_editable_control(current):
+        if depth > 0 and _is_editable_control(current, window_title=window_title):
             bbox = _extract_bounding_box(current)
             if bbox and bbox.get("width", 0) > 10 and bbox.get("height", 0) > 10:
                 return bbox

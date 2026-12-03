@@ -3,7 +3,10 @@ import re
 import json
 import time
 import logging
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -129,6 +132,27 @@ class BrowserManager:
         encoded_query = urllib.parse.quote_plus(query.strip())
         return template.format(query=encoded_query)
 
+    def open_search_result(self, index: int) -> Dict[str, Any]:
+        """Open the zero-based result from the active browser search page."""
+        if index < 0:
+            return {"success": False, "message": "Search result numbers start at one."}
+        # Read only organic result links from a recognized results page.
+        res = self.cdp.evaluate_script("""(() => {
+            const host = location.hostname;
+            let links = [];
+            if ((host === 'www.google.com' || host === 'www.google.co.in') && location.pathname === '/search') {
+                links = Array.from(document.querySelectorAll('#search h3'), h => h.closest('a'));
+            } else if (host === 'www.youtube.com' && location.pathname === '/results') {
+                links = Array.from(document.querySelectorAll('ytd-video-renderer a#video-title'));
+            }
+            return [...new Set(links.filter(Boolean).map(a => a.href))];
+        })()""")
+        links = res.get("value") if res.get("success") else None
+        target_url = links[index] if isinstance(links, list) and index < len(links) else None
+        if isinstance(target_url, str) and target_url.startswith(("https://", "http://")):
+            return self.open_url(target_url)
+        return {"success": False, "message": f"I could not read result {index + 1} from the active search page."}
+
     def open_url(self, url: str) -> Dict[str, Any]:
         """Opens a direct URL using platform adapter."""
         if not url:
@@ -159,11 +183,13 @@ class BrowserManager:
                 exec_path = win._probe_browser_executable(resolved)
                 if exec_path:
                     # Secure restriction: CDP bound strictly to local port 9222
-                    cmd = [exec_path, "--remote-debugging-port=9222"]
+                    profile_root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Santra" / "Browser"
+                    cmd = [exec_path, f"--user-data-dir={profile_root}", "--remote-debugging-address=127.0.0.1",
+                           "--remote-debugging-port=9222", "--no-first-run"]
                     if url:
                         cmd.append(url)
                     subprocess.Popen(cmd)
-                    return {"success": True, "cdp_enabled": True, "message": f"Opening {resolved.title()} with CDP on 127.0.0.1:9222."}
+                    return {"success": True, "message": f"Opening {resolved.title()} for page inspection in the Santra browser profile."}
             except Exception as ce:
                 logger.warning(f"Could not launch browser with CDP flag ({ce}), falling back to standard launch.")
 

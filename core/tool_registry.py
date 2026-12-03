@@ -53,8 +53,8 @@ class ToolRegistry:
         tool = self.get_tool(tool_name)
         if not tool:
             return True, "Allowed"
-        if tool.risk_level == "HIGH" and not confirmed:
-            return False, f"Action '{tool_name}' is classified as HIGH risk and requires user confirmation."
+        if (tool.risk_level == "HIGH" or tool.requires_confirmation) and not confirmed:
+            return False, f"Action '{tool_name}' requires user confirmation."
         return True, "Allowed"
 
     def get_capabilities_summary(self) -> str:

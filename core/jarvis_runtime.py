@@ -275,7 +275,7 @@ class JarvisRuntime:
             from core.os.domain_manager import domain_manager
             domain_vocab = domain_manager.get_vocabulary_prompt()
             self.transcriber.initial_prompt = (
-                f"Santra, Hey Santra, Samtra, Suntra, San-tra, Jarvis, open VS Code, YouTube, Chrome, "
+                f"Santra, Hey Santra, Samtra, Suntra, San-tra, Jarvis, open VS Code, YouTube, Chrome, ChatGPT, "
                 f"{domain_vocab}, Spotify, Notepad, Calculator, lock computer, take a screenshot, calculate, "
                 f"system status, shutdown, restart, volume up, volume down, mute, unmute, minimize, maximize, "
                 f"what time is it, what is the date, play music."
@@ -540,7 +540,10 @@ class JarvisRuntime:
             if self.current_status == status:
                 return
             allowed = LEGAL_TRANSITIONS.get(self.current_status, VALID_STATES)
-            if status not in allowed and status not in VALID_STATES:
+            routing_states = VALID_STATES - LEGAL_TRANSITIONS.keys()
+            if self.current_status not in {"SLEEPING", "STOPPED", "WAKING", "ERROR"}:
+                allowed = allowed | routing_states
+            if status not in allowed:
                 logger.warning(f"Illegal state transition attempted: {self.current_status} -> {status}. Ignoring.")
                 return
 
@@ -642,7 +645,13 @@ class JarvisRuntime:
         """Callback from WakeWordDetector when wake phrase is detected in microphone stream."""
         if self.current_status == "SLEEPING":
             logger.info(f"[WAKE_FROM_SLEEP] Wake phrase '{word}' detected while in SLEEPING mode. Restoring pipeline.")
-            self.wake_up(source="wakeword")
+            from core.pronunciation_manager import pronunciation_manager
+            addressed, _, trailing = pronunciation_manager.extract_wake_and_command(word)
+            if addressed and trailing.strip(" .,!?:-"):
+                self.wake_up(source="wakeword_with_command")
+                self.process_command(trailing)
+            else:
+                self.wake_up(source="wakeword")
             return
 
         # State machine guard: Do not interrupt ongoing critical pipeline processing
@@ -767,6 +776,10 @@ class JarvisRuntime:
                 )
         except Exception as e:
             logger.error(f"[UTTERANCE {utterance_id}] Transcriber error: {e}", exc_info=True)
+            tracer.end_trace(trace.correlation_id, status="STT_ERROR")
+            self._update_status("STANDBY", utterance_id)
+            self._update_speech_text("Speech recognition failed. You can still type a command. See logs/santra.log for details.")
+            return
         finally:
             if os.path.exists(wav_path):
                 try:
@@ -889,6 +902,326 @@ class JarvisRuntime:
         self._last_req_uid = utterance_id
         return False
 
+    def _handle_pending_confirmation(self, text: str, clean_text: str, utterance_id: str, speak: bool = True) -> Optional[Dict[str, Any]]:
+        """Unified Confirmation Gate with 60s TTL and deterministic priority routing.
+
+        Evaluates pending approvals in strict priority order:
+          Priority 1: Cryptographic Message Workflow (message_workflow_manager)
+          Priority 2: GUI Draft-and-Confirm (self._pending_confirmation / gui_interactor)
+          Priority 3: Destructive System Action / Multi-Step Planner (self.pending_intent)
+          Priority 4: Conversational Clarification (conversation_manager pending action)
+        """
+        import re as _re
+        def _has_phrase(phrase: str, source: str) -> bool:
+            return bool(_re.search(r"(?:^|\b)" + _re.escape(phrase) + r"(?:\b|$)", source))
+
+        now = time.time()
+        yes_phrases = ["yes", "confirm", "sure", "ok", "okay", "go ahead", "do it", "send", "send it", "press enter", "submit", "submit it", "yes send it", "yeah", "yep", "proceed", "affirmative", "approved", "please"]
+        no_phrases = ["no", "cancel", "don't", "dont", "abort", "discard", "stop", "nevermind", "never mind", "negative", "don't send", "dont send", "do not send"]
+
+        # -------------------------------------------------------------
+        # Priority 1: Cryptographic Message Workflow (Ask-Before-Send)
+        # -------------------------------------------------------------
+        try:
+            from core.interaction.message_workflow import message_workflow_manager, MessageWorkflowState
+            if message_workflow_manager.state == MessageWorkflowState.AWAITING_SEND_APPROVAL:
+                m_res = message_workflow_manager.process_approval_response(text)
+                m_msg = m_res.get("message", "")
+                if m_res.get("sent"):
+                    self.response_manager.success(m_msg, spoken_text=m_msg, speak=speak)
+                elif m_res.get("requires_explicit_approval"):
+                    self.response_manager.conversation(m_msg, speak=speak)
+                else:
+                    self.response_manager.conversation(m_msg, speak=speak)
+
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text(m_msg)
+                if self._active_utterance_id == utterance_id:
+                    self._active_utterance_id = None
+                return {**m_res, "action": "message_approval", "message": m_msg}
+        except Exception as me:
+            logger.debug(f"[MESSAGE_WORKFLOW] Approval interception error: {me}")
+
+        # -------------------------------------------------------------
+        # Priority 2: GUI Draft-and-Confirm Safety Gate (gui_interactor)
+        # -------------------------------------------------------------
+        if getattr(self, "_pending_confirmation", None):
+            pending_conf = self._pending_confirmation
+            pending_time = pending_conf.get("timestamp", 0)
+            if pending_time and (now - pending_time > 60.0):
+                logger.info(f"[UTTERANCE {utterance_id}] Pending GUI draft-and-confirm timed out after 60s.")
+                self._pending_confirmation = None
+                msg = "Pending confirmation timed out after 60 seconds for safety, Sir."
+                self.response_manager.conversation(msg, speak=speak)
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text(msg)
+                return {"success": False, "action": "gui_timeout", "message": msg}
+            else:
+                from modules.system import gui_interactor
+                if any(_has_phrase(p, clean_text) for p in yes_phrases) and not any(_has_phrase(n, clean_text) for n in ["no", "don't", "dont", "cancel"]):
+                    ok = gui_interactor.confirm_pending_gui_action(self)
+                    msg = "Confirmed and sent, Sir." if ok else "Action submitted."
+                    self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "confirm_gui_action", "message": msg}
+                elif any(_has_phrase(p, clean_text) for p in no_phrases):
+                    ok = gui_interactor.cancel_pending_gui_action(self)
+                    msg = "Action cancelled and draft discarded, Sir."
+                    self.response_manager.conversation(msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "cancel_gui_action", "message": msg}
+
+        # -------------------------------------------------------------
+        # Priority 3: Destructive Safety Gate & Pending Intent (self.pending_intent)
+        # -------------------------------------------------------------
+        if self.pending_intent:
+            pending_time = self.pending_intent.get("timestamp", 0)
+            if pending_time and (now - pending_time > 60.0):
+                logger.info(f"[UTTERANCE {utterance_id}] Pending intent timed out after 60s. Discarding.")
+                self.pending_intent = None
+                msg = "Pending confirmation timed out after 60 seconds for safety, Sir."
+                self.response_manager.conversation(msg, speak=speak)
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text(msg)
+                return {"success": False, "action": "pending_intent_timeout", "message": msg}
+
+            intent_kind = self.pending_intent.get("intent")
+
+            # 3A: Workspace optional confirmation
+            if intent_kind == "workspace_optional_confirmation":
+                ws_id = self.pending_intent.get("workspace_id") or self.pending_intent.get("target")
+                opt_id = self.pending_intent.get("optional_id")
+                from core.os.workspace_manager import workspace_manager
+
+                if any(clean_text == p or clean_text.startswith(p + " ") for p in ["cancel", "stop", "abort", "nevermind", "no"]):
+                    self.pending_intent = None
+                    msg = "Workspace launch cancelled, Sir."
+                    self.response_manager.conversation(msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "cancel_workspace", "message": msg}
+
+                if any(p in clean_text for p in ["always", "always open", "always launch", "always do"]):
+                    self.pending_intent = None
+                    res = workspace_manager.execute_workspace(ws_id, always_optional_ids=[opt_id])
+                    msg = res.get("message", "Workspace launched.")
+                    if res.get("success"):
+                        self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                    else:
+                        self.response_manager.failure(msg, spoken_text=msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "workspace_always", "message": msg}
+
+                if any(p in clean_text for p in ["never", "never open", "never launch", "never do"]):
+                    self.pending_intent = None
+                    res = workspace_manager.execute_workspace(ws_id, never_optional_ids=[opt_id])
+                    msg = res.get("message", "Workspace launched.")
+                    if res.get("success"):
+                        self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                    else:
+                        self.response_manager.failure(msg, spoken_text=msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "workspace_never", "message": msg}
+
+                yes_match = (
+                    any(clean_text == p or clean_text.startswith(p + " ") or f" {p} " in f" {clean_text} " for p in yes_phrases) and
+                    not any(p in clean_text for p in ["no", "don't", "dont", "skip", "never", "leave it", "without"])
+                )
+                if yes_match:
+                    self.pending_intent = None
+                    res = workspace_manager.execute_workspace(ws_id, confirmed_optional_ids=[opt_id])
+                    msg = res.get("message", "Workspace launched.")
+                    if res.get("success"):
+                        self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                    else:
+                        self.response_manager.failure(msg, spoken_text=msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "workspace_confirm", "message": msg}
+
+                # Ambiguous reply
+                msg = "Please reply with yes, no, always, or never to decide if Discord should open, or say cancel."
+                self.response_manager.conversation(msg, speak=speak)
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text(msg)
+                return {"success": False, "action": "workspace_ambiguous", "message": msg}
+
+            # 3B: Desktop interaction clarify target
+            if intent_kind == "desktop_interaction.clarify_target":
+                from core.interaction import text_entry_service
+                text_to_enter = self.pending_intent.get("text", "")
+                action_kind = self.pending_intent.get("action", "enter_text")
+                candidates = self.pending_intent.get("candidates", [])
+
+                if any(p in clean_text for p in ["cancel", "stop", "nevermind", "abort"]):
+                    self.pending_intent = None
+                    msg = "Text entry cancelled, Sir."
+                    self.response_manager.conversation(msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "cancel_clarify_target", "message": msg}
+
+                chosen_dest = clean_text
+                for cand in candidates:
+                    cand_name = cand.get("name", "").lower()
+                    cand_type = cand.get("control_type", "").lower()
+                    if cand_name and (cand_name in clean_text or clean_text in cand_name):
+                        chosen_dest = cand.get("name")
+                        break
+                    if cand_type and cand_type in clean_text:
+                        chosen_dest = cand.get("name") or cand_type
+                        break
+
+                if self.pending_intent.get("prepare_message"):
+                    pending, self.pending_intent = self.pending_intent, None
+                    return self._execute_intent({"intent": "message.prepare", "text": text_to_enter,
+                                                 "destination": chosen_dest, "target_app": pending.get("target_app")},
+                                                speak=speak, utterance_id=utterance_id)
+                self.pending_intent = None
+                res = text_entry_service.enter_text(
+                    text=text_to_enter,
+                    action=action_kind,
+                    explicit_destination=chosen_dest
+                )
+                msg = res.get("message", "Text inserted.")
+                if res.get("success"):
+                    self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                else:
+                    self.response_manager.failure(msg, spoken_text=msg, speak=speak)
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text(msg)
+                return {"success": True, "action": "clarify_target_done", "message": msg}
+
+            # 3C: Desktop interaction await focus
+            if intent_kind == "desktop_interaction.await_focus":
+                from core.interaction import text_entry_service, desktop_context_service
+                text_to_enter = self.pending_intent.get("text", "")
+                action_kind = self.pending_intent.get("action", "enter_text")
+
+                if any(p in clean_text for p in ["cancel", "stop", "nevermind", "abort"]):
+                    self.pending_intent = None
+                    msg = "Text entry cancelled, Sir."
+                    self.response_manager.conversation(msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "cancel_await_focus", "message": msg}
+
+                if any(p in clean_text for p in ["ready", "done", "ok", "yes", "i clicked", "focused", "go ahead", "now", "here"]):
+                    if self.pending_intent.get("prepare_message"):
+                        pending, self.pending_intent = self.pending_intent, None
+                        return self._execute_intent({"intent": "message.prepare", "text": text_to_enter,
+                                                     "destination": None, "target_app": pending.get("target_app")},
+                                                    speak=speak, utterance_id=utterance_id)
+                    self.pending_intent = None
+                    ctx = desktop_context_service.get_current_context()
+                    target = ctx.focused_element
+                    if target:
+                        res = text_entry_service.context_service.adapter.insert_text(
+                            target=target,
+                            text=text_to_enter,
+                            mode="insert",
+                            expected_hwnd=ctx.window_hwnd,
+                            expected_title=ctx.window_title
+                        )
+                        msg = f"The draft is inserted into {target.name}. I haven't sent it." if res.get("success") else res.get("message", "Failed to insert.")
+                        if res.get("success"):
+                            self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                        else:
+                            self.response_manager.failure(msg, spoken_text=msg, speak=speak)
+                    else:
+                        msg = "I still cannot detect a focused text field. Please ensure your cursor is in the field, or say cancel."
+                        self.pending_intent = {
+                            "intent": "desktop_interaction.await_focus",
+                            "text": text_to_enter,
+                            "action": action_kind,
+                            "timestamp": now
+                        }
+                        self.response_manager.conversation(msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(msg)
+                    return {"success": True, "action": "await_focus_done", "message": msg}
+
+            # 3D: Desktop interaction send confirm
+            if intent_kind == "desktop_interaction.send_confirm":
+                from core.interaction import text_entry_service
+                self.pending_intent = None
+                if any(p in clean_text for p in yes_phrases) and not any(n in clean_text for n in ["no", "don't", "dont", "cancel"]):
+                    res = text_entry_service.execute_send_message(confirm=True)
+                    msg = res.get("message", "Message sent.")
+                    self.response_manager.success(msg, spoken_text=msg, speak=speak)
+                else:
+                    msg = "Message sending cancelled. The draft remains in place, Sir."
+                    self.response_manager.conversation(msg, speak=speak)
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text(msg)
+                return {"success": True, "action": "send_confirm", "message": msg}
+
+            # 3E: General Destructive Safety Confirmation or Multi-Step Planner Confirmation
+            task_id = self.pending_intent.get("task_id")
+            if clean_text.strip(" .!?") in yes_phrases:
+                logger.info(f"[UTTERANCE {utterance_id}] Safety confirmation accepted.")
+                if task_id:
+                    from core.agent.task_models import TaskStatus
+                    self.pending_intent = None
+                    res_task = self.multi_step_planner.continue_task(confirm=True)
+                    summary = res_task.execution_summary or "Resumed task completed."
+                    if res_task.status == TaskStatus.COMPLETED:
+                        self.response_manager.success(summary, spoken_text=summary, speak=speak)
+                    else:
+                        self.response_manager.failure(summary, spoken_text=summary, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(summary)
+                    return {"success": True, "action": "continue_task", "message": summary}
+                else:
+                    pending = self.pending_intent
+                    self.pending_intent = None
+                    self._execute_intent(pending, confirm=True, utterance_id=utterance_id)
+                    return {"success": True, "action": "execute_pending_intent", "message": "Executing confirmed action."}
+            elif any(n in clean_text for n in no_phrases):
+                logger.info(f"[UTTERANCE {utterance_id}] Safety confirmation rejected.")
+                if task_id:
+                    self.multi_step_planner.cancel_active_task()
+                self.pending_intent = None
+                self.response_manager.cancellation()
+                self._update_status("STANDBY", utterance_id)
+                self._update_speech_text("Action canceled. Standby.")
+                return {"success": True, "action": "cancel_pending_intent", "message": "Action canceled."}
+
+        # -------------------------------------------------------------
+        # Priority 4: Conversational Clarification (Pending Action)
+        # -------------------------------------------------------------
+        pending_act = self.conversation_manager.get_pending_action()
+        if pending_act:
+            if pending_act.can_resolve(clean_text):
+                logger.info(f"[UTTERANCE {utterance_id}][PENDING_RESOLVED] Resolving pending clarification for '{pending_act.target}' with response: '{clean_text}'")
+                self.conversation_manager.clear_pending_action()
+                self.pending_intent = None
+                resolved = pending_act.resolve_action(clean_text)
+                if resolved.get("cancelled"):
+                    cancel_msg = resolved.get("message", "Action cancelled, Sir.")
+                    self.response_manager.cancellation(cancel_msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(cancel_msg)
+                    return {"success": True, "action": "cancel_clarification", "message": cancel_msg}
+                elif resolved.get("success"):
+                    succ_msg = resolved.get("message", "Action confirmed, Sir.")
+                    self.response_manager.success(succ_msg, spoken_text=succ_msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(succ_msg)
+                    return {"success": True, "action": "resolve_clarification", "message": succ_msg}
+                else:
+                    fail_msg = resolved.get("message", "Could not complete action, Sir.")
+                    self.response_manager.failure(fail_msg, spoken_text=fail_msg, speak=speak)
+                    self._update_status("STANDBY", utterance_id)
+                    self._update_speech_text(fail_msg)
+                    return {"success": False, "action": "fail_clarification", "message": fail_msg}
+
+        return None
+
     def _process_command_worker(self, text: str, utterance_id: Optional[str] = None, t0_start: Optional[float] = None, whisper_ms: float = 0.0, audio_dur_s: float = 0.0):
         if utterance_id is None:
             utterance_id = uuid.uuid4().hex[:6].upper()
@@ -986,290 +1319,10 @@ class JarvisRuntime:
             logger.debug(f"[VOICE_TYPING] Typing interception pass-through: {te}")
 
         # -------------------------------------------------------------
-        # 0B. Message Send Gated Approval Interception
+        # Unified Confirmation & Approval Gate (Priority 1..4 with 60s TTL)
         # -------------------------------------------------------------
-        try:
-            from core.interaction.message_workflow import message_workflow_manager, MessageWorkflowState
-            if message_workflow_manager.state == MessageWorkflowState.AWAITING_SEND_APPROVAL:
-                m_res = message_workflow_manager.process_approval_response(text)
-                m_msg = m_res.get("message", "")
-                if m_res.get("sent"):
-                    self.response_manager.success(m_msg, spoken_text=m_msg, speak=True)
-                elif m_res.get("requires_explicit_approval"):
-                    self.response_manager.conversation(m_msg, speak=True)
-                else:
-                    self.response_manager.conversation(m_msg, speak=True)
-
-                self._update_status("STANDBY", utterance_id)
-                self._update_speech_text(m_msg)
-                if self._active_utterance_id == utterance_id:
-                    self._active_utterance_id = None
-                return
-        except Exception as me:
-            logger.debug(f"[MESSAGE_WORKFLOW] Approval interception pass-through: {me}")
-
-        # 0. Active Conversational PendingActionContext (Follow-up & Clarification Resolution)
-        pending_act = self.conversation_manager.get_pending_action()
-        if pending_act:
-            if pending_act.can_resolve(clean_text):
-                logger.info(f"[UTTERANCE {utterance_id}][PENDING_RESOLVED] Resolving pending clarification for '{pending_act.target}' with response: '{clean_text}'")
-                self.conversation_manager.clear_pending_action()
-                self.pending_intent = None
-                resolved = pending_act.resolve_action(clean_text)
-                if resolved.get("cancelled"):
-                    cancel_msg = resolved.get("message", "Action cancelled, Sir.")
-                    self.response_manager.conversation(cancel_msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(cancel_msg)
-                    return
-                # Execute resolved action directly
-                self._execute_intent(resolved, confirm=True, speak=True, utterance_id=utterance_id)
-                self._update_status("STANDBY", utterance_id)
-                return
-            else:
-                # User did not answer the pending clarification (e.g. topic change)
-                logger.info(f"[UTTERANCE {utterance_id}][PENDING_SUPERSEDED] Follow-up '{clean_text}' does not answer pending clarification '{pending_act.clarification_question}'. Discarding pending action and executing new request.")
-                self.conversation_manager.clear_pending_action()
-                self.pending_intent = None
-
-        # 0.9. GUI Draft-and-Confirm Safety Gate handler
-        if getattr(self, "_pending_confirmation", None):
-            pending_conf = self._pending_confirmation
-            pending_time = pending_conf.get("timestamp", 0)
-            if pending_time and (time.time() - pending_time > 60.0):
-                logger.info(f"[UTTERANCE {utterance_id}] Pending GUI draft-and-confirm timed out after 60s.")
-                self._pending_confirmation = None
-            else:
-                from modules.system import gui_interactor
-                yes_phrases = ["yes", "confirm", "sure", "ok", "go ahead", "do it", "send", "send it", "press enter", "submit", "submit it", "yes send it"]
-                no_phrases = ["no", "cancel", "don't send", "dont send", "do not send", "abort", "discard", "stop"]
-                if any(p in clean_text for p in yes_phrases) and not any(n in clean_text for n in ["no", "don't", "dont", "cancel"]):
-                    ok = gui_interactor.confirm_pending_gui_action(self)
-                    msg = "Confirmed and sent, Sir." if ok else "Action submitted."
-                    self.response_manager.success(msg, spoken_text=msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return {"success": True, "action": "confirm_gui_action", "message": msg}
-                elif any(p in clean_text for p in no_phrases):
-                    ok = gui_interactor.cancel_pending_gui_action(self)
-                    msg = "Action cancelled and draft discarded, Sir."
-                    self.response_manager.conversation(msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return {"success": True, "action": "cancel_gui_action", "message": msg}
-
-        # 1. Safety & Workspace confirmation handler
-        if self.pending_intent:
-            # Check timeout (60 seconds)
-            pending_time = self.pending_intent.get("timestamp", 0)
-            if pending_time and (time.time() - pending_time > 60.0):
-                logger.info(f"[UTTERANCE {utterance_id}] Pending confirmation timed out after 60s. Discarding pending intent.")
-                self.pending_intent = None
-
-        if self.pending_intent:
-            intent_kind = self.pending_intent.get("intent")
-            if intent_kind == "workspace_optional_confirmation":
-                ws_id = self.pending_intent.get("workspace_id") or self.pending_intent.get("target")
-                opt_id = self.pending_intent.get("optional_id")
-                from core.os.workspace_manager import workspace_manager
-
-                # Handle cancellation
-                if clean_text in ["cancel", "stop", "abort", "nevermind"] or clean_text.startswith("cancel ") or clean_text.startswith("abort "):
-                    self.pending_intent = None
-                    msg = "Workspace launch cancelled, Sir."
-                    self.response_manager.conversation(msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                # Handle always preference
-                if any(p in clean_text for p in ["always", "always open", "always launch", "always do"]):
-                    self.pending_intent = None
-                    res = workspace_manager.execute_workspace(ws_id, always_optional_ids=[opt_id])
-                    msg = res.get("message", "Workspace launched.")
-                    if res.get("success"):
-                        self.response_manager.success(msg, spoken_text=msg, speak=True)
-                    else:
-                        self.response_manager.failure(msg, spoken_text=msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                # Handle never preference
-                if any(p in clean_text for p in ["never", "never open", "never launch", "never do"]):
-                    self.pending_intent = None
-                    res = workspace_manager.execute_workspace(ws_id, never_optional_ids=[opt_id])
-                    msg = res.get("message", "Workspace launched.")
-                    if res.get("success"):
-                        self.response_manager.success(msg, spoken_text=msg, speak=True)
-                    else:
-                        self.response_manager.failure(msg, spoken_text=msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                # Handle yes
-                yes_match = (
-                    any(clean_text == p or clean_text.startswith(p + " ") or f" {p} " in f" {clean_text} " for p in ["yes", "confirm", "sure", "ok", "go ahead", "do it", "yeah", "yep", "please", "open it", "open discord"]) and
-                    not any(p in clean_text for p in ["no", "don't", "dont", "skip", "never", "leave it", "without"])
-                )
-                if yes_match:
-                    self.pending_intent = None
-                    res = workspace_manager.execute_workspace(ws_id, confirmed_optional_ids=[opt_id])
-                    msg = res.get("message", "Workspace launched.")
-                    if res.get("success"):
-                        self.response_manager.success(msg, spoken_text=msg, speak=True)
-                    else:
-                        self.response_manager.failure(msg, spoken_text=msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                # Handle no
-                no_match = any(clean_text == p or clean_text.startswith(p + " ") or f" {p} " in f" {clean_text} " for p in ["no", "don't", "dont", "skip", "negative", "leave it", "without", "nope", "nah"])
-                if no_match:
-                    self.pending_intent = None
-                    res = workspace_manager.execute_workspace(ws_id, declined_optional_ids=[opt_id])
-                    msg = res.get("message", "Workspace launched.")
-                    if res.get("success"):
-                        self.response_manager.success(msg, spoken_text=msg, speak=True)
-                    else:
-                        self.response_manager.failure(msg, spoken_text=msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                # Ambiguous reply
-                msg = "Please reply with yes, no, always, or never to decide if Discord should open, or say cancel."
-                self.response_manager.conversation(msg, speak=True)
-                self._update_status("STANDBY", utterance_id)
-                self._update_speech_text(msg)
-                return
-
-            if intent_kind == "desktop_interaction.clarify_target":
-                from core.interaction import text_entry_service
-                text_to_enter = self.pending_intent.get("text", "")
-                action_kind = self.pending_intent.get("action", "enter_text")
-                candidates = self.pending_intent.get("candidates", [])
-
-                if any(p in clean_text for p in ["cancel", "stop", "nevermind", "abort"]):
-                    self.pending_intent = None
-                    msg = "Text entry cancelled, Sir."
-                    self.response_manager.conversation(msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                chosen_dest = clean_text
-                for cand in candidates:
-                    cand_name = cand.get("name", "").lower()
-                    cand_type = cand.get("control_type", "").lower()
-                    if cand_name and (cand_name in clean_text or clean_text in cand_name):
-                        chosen_dest = cand.get("name")
-                        break
-                    if cand_type and cand_type in clean_text:
-                        chosen_dest = cand.get("name") or cand_type
-                        break
-
-                self.pending_intent = None
-                res = text_entry_service.enter_text(
-                    text=text_to_enter,
-                    action=action_kind,
-                    explicit_destination=chosen_dest
-                )
-                msg = res.get("message", "Text inserted.")
-                if res.get("success"):
-                    self.response_manager.success(msg, spoken_text=msg, speak=True)
-                else:
-                    self.response_manager.failure(msg, spoken_text=msg, speak=True)
-                self._update_status("STANDBY", utterance_id)
-                self._update_speech_text(msg)
-                return
-
-            if intent_kind == "desktop_interaction.await_focus":
-                from core.interaction import text_entry_service, desktop_context_service
-                text_to_enter = self.pending_intent.get("text", "")
-                action_kind = self.pending_intent.get("action", "enter_text")
-
-                if any(p in clean_text for p in ["cancel", "stop", "nevermind", "abort"]):
-                    self.pending_intent = None
-                    msg = "Text entry cancelled, Sir."
-                    self.response_manager.conversation(msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-                if any(p in clean_text for p in ["ready", "done", "ok", "yes", "i clicked", "focused", "go ahead", "now", "here"]):
-                    self.pending_intent = None
-                    ctx = desktop_context_service.get_current_context()
-                    target = ctx.focused_element
-                    if target:
-                        res = text_entry_service.context_service.adapter.insert_text(
-                            target=target,
-                            text=text_to_enter,
-                            mode="insert",
-                            expected_hwnd=ctx.window_hwnd,
-                            expected_title=ctx.window_title
-                        )
-                        msg = f"The draft is inserted into {target.name}. I haven't sent it." if res.get("success") else res.get("message", "Failed to insert.")
-                        if res.get("success"):
-                            self.response_manager.success(msg, spoken_text=msg, speak=True)
-                        else:
-                            self.response_manager.failure(msg, spoken_text=msg, speak=True)
-                    else:
-                        msg = "I still cannot detect a focused text field. Please ensure your cursor is in the field, or say cancel."
-                        self.pending_intent = {
-                            "intent": "desktop_interaction.await_focus",
-                            "text": text_to_enter,
-                            "action": action_kind
-                        }
-                        self.response_manager.conversation(msg, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(msg)
-                    return
-
-            if intent_kind == "desktop_interaction.send_confirm":
-                from core.interaction import text_entry_service
-                self.pending_intent = None
-                yes_phrases = ["yes", "confirm", "sure", "ok", "go ahead", "do it", "send", "send it"]
-                if any(p in clean_text for p in yes_phrases) and not any(n in clean_text for n in ["no", "don't", "dont", "cancel"]):
-                    res = text_entry_service.execute_send_message(confirm=True)
-                    msg = res.get("message", "Message sent.")
-                    self.response_manager.success(msg, spoken_text=msg, speak=True)
-                else:
-                    msg = "Message sending cancelled. The draft remains in place, Sir."
-                    self.response_manager.conversation(msg, speak=True)
-                self._update_status("STANDBY", utterance_id)
-                self._update_speech_text(msg)
-                return
-
-            yes_phrases = ["yes", "confirm", "sure", "ok", "go ahead", "do it"]
-            task_id = self.pending_intent.get("task_id")
-            if any(p in clean_text for p in yes_phrases):
-                logger.info(f"[UTTERANCE {utterance_id}] Safety confirmation accepted.")
-                if task_id:
-                    from core.agent.task_models import TaskStatus
-                    self.pending_intent = None
-                    res_task = self.multi_step_planner.continue_task(confirm=True)
-                    summary = res_task.execution_summary or "Resumed task completed."
-                    if res_task.status == TaskStatus.COMPLETED:
-                        self.response_manager.success(summary, spoken_text=summary, speak=True)
-                    else:
-                        self.response_manager.failure(summary, spoken_text=summary, speak=True)
-                    self._update_status("STANDBY", utterance_id)
-                    self._update_speech_text(summary)
-                else:
-                    pending = self.pending_intent
-                    self.pending_intent = None
-                    self._execute_intent(pending, confirm=True, utterance_id=utterance_id)
-            else:
-                logger.info(f"[UTTERANCE {utterance_id}] Safety confirmation rejected.")
-                if task_id:
-                    self.multi_step_planner.cancel_active_task()
-                self.pending_intent = None
-                self.response_manager.cancellation()
-                self._update_status("STANDBY", utterance_id)
-                self._update_speech_text("Action canceled. Standby.")
+        conf_res = self._handle_pending_confirmation(text, clean_text, utterance_id, speak=True)
+        if conf_res is not None:
             return
 
         # 2. Duplicate request check
@@ -1279,6 +1332,26 @@ class JarvisRuntime:
             logger.info(f"[UTTERANCE {utterance_id}][DEDUP] Suppressing duplicate rapid request execution: '{normalized}'")
             self._update_status("STANDBY", utterance_id)
             return
+
+        if os.name == "nt":
+            from core.input_box_drafts import InputBoxDrafts, parse_request
+            drafts = getattr(self, "_input_box_drafts", None)
+            if (drafts and drafts.pending) or parse_request(text):
+                if drafts is None:
+                    self._input_box_drafts = drafts = InputBoxDrafts()
+                try:
+                    message = drafts.handle(text)
+                except Exception:
+                    logger.exception("Input box draft failed")
+                    drafts.pending = None
+                    message = "I could not verify the input box. Please click it and repeat the draft."
+                if message:
+                    self.response_manager.conversation(message, speak=True)
+                    self._update_speech_text(message)
+                    self._update_status("STANDBY", utterance_id)
+                    if self._active_utterance_id == utterance_id:
+                        self._active_utterance_id = None
+                    return
 
         # 3. Multi-command clause splitting & Agentic multi-step planning
         chained_commands = self.normalizer.split_chained_commands(text)
@@ -1387,6 +1460,21 @@ class JarvisRuntime:
             logger.info(f"[STOP_TALKING][{uid}] Audio stopped in {stop_ms:.2f}ms. Standing by.")
             return {"success": True, "action": "stop_speech", "message": msg}
 
+        # Case 0A-2: Two-Tier Local Reflex Brain (Tier 1 < 2ms, 0 MB VRAM)
+        if req.intent == "LOCAL_REFLEX" or req.action == "local_reflex" or req.target == "local_reflex_brain":
+            from core.ai.local_reflex_brain import local_reflex_brain
+            res = local_reflex_brain.respond(normalized_text)
+            resp_txt = res.get("text", "")
+            action_type = res.get("action", "speak")
+            if action_type == "sleep":
+                self.enter_sleep_mode(speak=speak)
+                return {"success": True, "action": "sleep", "message": self.current_speech_text}
+            self.response_manager.conversation(resp_txt, speak=speak)
+            self._update_status("STANDBY", uid)
+            self._update_speech_text(resp_txt)
+            self._notify_pipeline_stage(raw_full_text, normalized_text, f"intent:{res.get('intent', 'local_reflex').lower()}", "LOCAL REFLEX", resp_txt, "Speaking")
+            return {"success": True, "action": "local_reflex", "message": resp_txt, "tier": 1}
+
         # Case 0B: User Correction
         if req.intent == "CORRECTION":
             corrected_query = self.conversation_manager.apply_correction(text)
@@ -1448,6 +1536,7 @@ class JarvisRuntime:
         if req.intent == "TASK_FOLLOWUP":
             action = req.action
             from core.agent.task_models import TaskStatus
+            followup_success = True
             if action == "cancel":
                 self.conversation_manager.clear_interrupted_state()
                 res = self.multi_step_planner.cancel_active_task()
@@ -1491,6 +1580,7 @@ class JarvisRuntime:
             elif action == "open_result":
                 idx = (req.entities or {}).get("index", 0)
                 res = self.multi_step_planner.open_search_result_followup(idx)
+                followup_success = bool(res.get("success"))
                 msg = res.get("message", "Opened search result.")
                 self.response_manager.conversation(msg, speak=speak)
             elif action == "switch_provider":
@@ -1508,7 +1598,7 @@ class JarvisRuntime:
             self._notify_pipeline_stage(raw_full_text, normalized_text, f"task:{action}", "MultiStepPlanner", msg, "Speaking")
             self._update_status("STANDBY", uid)
             self._update_speech_text(msg)
-            return {"success": True, "action": f"task_followup_{action}", "message": msg}
+            return {"success": followup_success, "action": f"task_followup_{action}", "message": msg}
 
         # Case 1C: Check Verified Learned Procedures First (Phases 3 & 5: Reuse verified procedures, skip unnecessary AI/Nemotron calls)
         from core.learning import procedure_learner
@@ -1805,7 +1895,7 @@ class JarvisRuntime:
         os_intents = [
             "open_app", "application.launch", "close_app", "minimize_app", "maximize_app", "window_control", "file_access",
             "screenshot", "system_control", "status_request", "system_action",
-            "open_website", "history_query", "terminal_execute", "system_telemetry",
+            "open_browser", "open_website", "history_query", "terminal_execute", "write_to_notepad", "verify_page_loaded", "system_telemetry",
             "open_new_chrome_tab", "open_new_chrome_window",
             "project_control", "filesystem_control", "web_search",
             "time_query", "date_query", "math_calculation", "media_control", "spotify_control",
@@ -1825,6 +1915,7 @@ class JarvisRuntime:
 
         if (intent_lower in os_intents or
             intent_lower.startswith("fs_") or
+            intent_lower.startswith(("typing.", "message.", "project.")) or
             intent_lower.startswith("application.") or
             intent_lower.startswith("desktop.") or
             intent_lower.startswith("desktop_interaction.") or
@@ -2050,54 +2141,47 @@ class JarvisRuntime:
 
         # Handle Screen Perception Actions Directly in Runtime
         if intent in ["screen_analysis", "screen.analyze", "screen_understanding.analyze"]:
-            hud_was_active = False
-            if hasattr(self, "panel_visibility_cb") and self.panel_visibility_cb:
-                try:
-                    self.panel_visibility_cb("hide")
-                    hud_was_active = True
-                    time.sleep(0.06)
-                except Exception as hide_err:
-                    logger.debug(f"[RUNTIME] Screen analysis HUD hide notice: {hide_err}")
-
-            from modules.system.screen_perception import capture_screen_context
-            ctx = capture_screen_context()
-
-            if hud_was_active and hasattr(self, "panel_visibility_cb") and self.panel_visibility_cb:
-                try:
-                    self.panel_visibility_cb("show")
-                except Exception:
-                    pass
-
-            active_win = ctx.get("active_window", "your active window")
-            readable = ctx.get("readable_texts", [])
-            clean_texts = []
-            for it in readable:
-                txt = (it.get("name") or "").strip()
-                if txt and len(txt) > 1 and txt not in clean_texts:
-                    clean_texts.append(txt)
-            summary = "; ".join(clean_texts[:5]) if clean_texts else ctx.get("description", "No readable text detected.")
-            spoken = f"Active window is {active_win}. Visible elements/text: {summary}."
-
-            res = {"success": ctx.get("success", True), "action": "screen_analysis", "target": active_win, "message": spoken, "spoken": spoken, "context": ctx}
+            from core.vision.models import CaptureTarget
+            from core.vision.screen_understanding import screen_understanding_engine
+            try:
+                context = screen_understanding_engine.capture_screen_context(
+                    target=CaptureTarget.ACTIVE_WINDOW, include_base64=self.ai_mode
+                )
+                active_win = context.window_title
+                summary = context.extracted_text.strip()
+                if self.ai_mode and (context.image_base64 or summary):
+                    analysis = screen_understanding_engine.analyze_screen(
+                        prompt=intent_node.get("raw") or "Explain this screen.", context=context
+                    )
+                    spoken = analysis.get("full_text") or analysis.get("summary") or summary
+                else:
+                    spoken = f"{active_win}. {summary[:800]}" if summary else ""
+                ok = bool(spoken)
+                if not ok:
+                    spoken = f"I couldn't read text from {active_win}."
+                details = context.to_dict()
+                details.pop("image_base64", None)
+                res = {"success": ok, "action": "screen_analysis", "target": active_win,
+                       "message": spoken, "spoken": spoken, "context": details}
+            except Exception:
+                logger.exception("Could not analyze the active window")
+                ok = False
+                spoken = "I couldn't capture the active window."
+                res = {"success": False, "action": "screen_analysis", "message": spoken}
             self.response_manager.conversation(spoken, speak=speak)
             self._update_status("STANDBY", uid)
             self._update_speech_text(spoken)
-            if self.on_action_complete_cb:
-                self._trigger_cb(self.on_action_complete_cb, "screen_analysis", True, spoken)
+            self._trigger_cb(self.on_action_complete_cb, "screen_analysis", ok, spoken)
             self._notify_pipeline_stage("", "", "screen:analyze", "ScreenPerception", spoken, "Speaking")
-            try:
-                from core.evolution.collector import evolution_collector
-                if evolution_collector:
+            if evolution_collector:
+                try:
                     evolution_collector.record_experience(
-                        user_request=intent_node.get("raw") or "analyze screen",
-                        intent="SCREEN_ANALYSIS",
-                        action="capture_screen_context",
-                        parameters={"active_window": active_win},
-                        success=True,
-                        message=spoken
+                        user_request=intent_node.get("raw") or "analyze screen", intent="SCREEN_ANALYSIS",
+                        action="capture_screen_context", parameters={"active_window": res.get("target")},
+                        success=ok, message="Screen read completed." if ok else "Screen read failed."
                     )
-            except Exception:
-                pass
+                except Exception as error:
+                    logger.debug("Could not record screen analysis outcome: %s", error)
             return res
 
         # Handle GUI Typing & Draft-and-Confirm Safety Gate Directly in Runtime

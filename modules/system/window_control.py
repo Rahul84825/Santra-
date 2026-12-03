@@ -1,5 +1,8 @@
 import logging
-import pygetwindow as gw
+try:
+    import pygetwindow as gw
+except ImportError:
+    gw = None
 
 logger = logging.getLogger("Jarvis.WindowControl")
 

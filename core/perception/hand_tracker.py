@@ -4,9 +4,13 @@ Extracts 21 3D normalized landmarks per hand using MediaPipe Vision if installed
 or high-speed local geometric/computer-vision analysis.
 """
 
+from __future__ import annotations
 import os
 import logging
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from typing import List, Optional, Tuple
 
 from core.perception.perception_events import HandObservation, NormalizedLandmark

@@ -40,6 +40,13 @@ class StructuredRequest:
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
+_GREETING_RX1 = re.compile(r"^(?:hello|hey|hi|heya|good\s+(?:morning|afternoon|evening)|greetings)\s*(?:santra|sandra|samtra|jarvis|friday)?[\s!.,?]*$", re.IGNORECASE)
+_GREETING_RX2 = re.compile(r"^(?:santra|sandra|samtra|jarvis|friday)\s*,\s*(?:hello|hey|hi|heya|good\s+(?:morning|afternoon|evening)|greetings)[\s!.,?]*$", re.IGNORECASE)
+_GREETING_RX3 = re.compile(r"^(?:santra|sandra|samtra|jarvis|friday)\s+(?:hello|hey|hi|heya|good\s+(?:morning|afternoon|evening)|greetings)[\s!.,?]*$", re.IGNORECASE)
+_NEMOTRON_RX = re.compile(r"^(?:ask\s+)?(?:nvidia|nemotron)(?:\s+to|\s*[,:]\s*|\s+model\s+to|\s+ai\s+to|\s+explain\s+)(.+)$")
+_GREETING_SET = frozenset(["hi", "hello", "hey", "heya", "greetings", "good morning", "good afternoon", "good evening", "hi santra", "hello santra", "hey santra"])
+
+
 class IntelligenceRouter:
     """Central Intelligence Router for Jarvis.
     Routes user speech across:
@@ -116,6 +123,13 @@ class IntelligenceRouter:
                 planning_required=False
             )
 
+        from core.explicit_commands import explicit_command
+        node = explicit_command(raw_text)
+        if node:
+            return StructuredRequest(raw_text=raw_text, normalized_text=normalized, mode=MODE_FAST_LOCAL,
+                                     layer=LAYER_1, intent=node["intent"].upper(), action=node["action"],
+                                     target=node.get("target", ""), entities=node)
+
         # Step 0B: User Corrections ("no, I meant...", "actually, use...", "Open Brave, not Chrome", "This method failed")
         is_correction = (
             re.search(r"^(?:no|actually|correction)[,:\s]+(?:i meant|use|not|it's|it is|i said)", clean) or
@@ -143,7 +157,7 @@ class IntelligenceRouter:
             )
 
         # Step 0C: Explicit Model / Provider Routing ("Ask Nemotron...", "Ask NVIDIA...")
-        nemotron_match = re.search(r"^(?:ask\s+)?(?:nvidia|nemotron)(?:\s+to|\s*[,:]\s*|\s+model\s+to|\s+ai\s+to|\s+explain\s+)(.+)$", clean)
+        nemotron_match = _NEMOTRON_RX.search(clean)
         if nemotron_match:
             elapsed_ms = (time.perf_counter() - t0) * 1000
             prompt = nemotron_match.group(1).strip()
@@ -164,16 +178,12 @@ class IntelligenceRouter:
 
         # Step 0D: Fast Conversational Small Talk, Greetings & Social Reflexes (Latency < 0.1ms)
         # Dedicated JARVIS / F.R.I.D.A.Y. Fast-Path Greeting Reflex
-        greeting_rx1 = re.compile(r"^(?:hello|hey|hi|heya|good\s+(?:morning|afternoon|evening)|greetings)\s*(?:santra|sandra|samtra|jarvis|friday)?[\s!.,?]*$", re.IGNORECASE)
-        greeting_rx2 = re.compile(r"^(?:santra|sandra|samtra|jarvis|friday)\s*,\s*(?:hello|hey|hi|heya|good\s+(?:morning|afternoon|evening)|greetings)[\s!.,?]*$", re.IGNORECASE)
-        greeting_rx3 = re.compile(r"^(?:santra|sandra|samtra|jarvis|friday)\s+(?:hello|hey|hi|heya|good\s+(?:morning|afternoon|evening)|greetings)[\s!.,?]*$", re.IGNORECASE)
-
         is_greeting = bool(
-            greeting_rx1.match(raw_clean) or greeting_rx1.match(clean) or
-            greeting_rx2.match(raw_clean) or greeting_rx2.match(clean) or
-            greeting_rx3.match(raw_clean) or greeting_rx3.match(clean) or
-            clean in ["hi", "hello", "hey", "heya", "greetings", "good morning", "good afternoon", "good evening", "hi santra", "hello santra", "hey santra"] or
-            clean_no_punct in ["hi", "hello", "hey", "heya", "greetings", "good morning", "good afternoon", "good evening", "hi santra", "hello santra", "hey santra"]
+            _GREETING_RX1.match(raw_clean) or _GREETING_RX1.match(clean) or
+            _GREETING_RX2.match(raw_clean) or _GREETING_RX2.match(clean) or
+            _GREETING_RX3.match(raw_clean) or _GREETING_RX3.match(clean) or
+            clean in _GREETING_SET or
+            clean_no_punct in _GREETING_SET
         )
 
         if is_greeting:
@@ -322,15 +332,35 @@ class IntelligenceRouter:
                 planning_required=False
             )
 
+        # Step 0E2: Two-Tier Local Reflex Brain (< 2ms, Tier 1 Offline Reflex)
+        from core.ai.local_reflex_brain import RE_CAPABILITIES, RE_IDENTITY, local_reflex_brain
+        if (not RE_CAPABILITIES.fullmatch(clean_no_punct) and not RE_IDENTITY.fullmatch(clean_no_punct)
+                and local_reflex_brain.can_handle(clean)):
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            logger.info(f"[ROUTER] Fast-path classified as LOCAL_REFLEX (Tier 1, Latency={elapsed_ms:.2f}ms)")
+            return StructuredRequest(
+                raw_text=raw_text,
+                normalized_text=normalized,
+                mode=MODE_FAST_LOCAL,
+                layer=LAYER_1,
+                intent="LOCAL_REFLEX",
+                action="local_reflex",
+                target="local_reflex_brain",
+                confidence=1.0,
+                context_required=False,
+                planning_required=False
+            )
+
         # Step 0F: Screen Perception & UI Grounding Fast Paths (Layer 1 Fast Local)
         screen_patterns = [
-            r"\b(?:analyze|read|inspect|what(?:'s|s|\s+is)|bots?)\s+(?:on\s+)?(?:the\s+|my\s+)?screen\b",
-            r"\b(?:analyze|read|inspect|describe|summarize)?\s*(?:what(?:'s|s|\s+is)\s+)?(?:on\s+)?(?:the\s+|my\s+)?screen\b",
-            r"\b(?:screen\s+analysis|read\s+this\s+error|read\s+active\s+window)\b",
-            r"^(?:analyze|inspect|read|describe|summarize)\s+(?:my\s+|the\s+|this\s+|current\s+)?(?:screen|active\s+window|display)\b",
-            r"^(?:read|check|inspect)\s+(?:this\s+|the\s+)?error\b"
+            r"(?:what(?:'s|s|\s+is)|show me what(?:'s|s|\s+is)|bots?)\s+(?:visible\s+)?on\s+(?:the\s+|my\s+)?screen\b",
+            r"(?:explain|describe|summari[sz]e|analy[sz]e|read|inspect|check)\s+.*\bon\s+(?:my|the|this)\s+screen\b",
+            r"(?:analy[sz]e|inspect|read|explain|describe|summari[sz]e)\s+(?:(?:my|the|this|current)\s+)?(?:screen|active\s+window|display)\b",
+            r"(?:screen\s+analysis|(?:read|check|inspect)\s+(?:this|the)\s+error)\b",
         ]
-        if any(re.search(pat, clean, re.IGNORECASE) or re.search(pat, raw_text, re.IGNORECASE) for pat in screen_patterns):
+        polite_prefix = r"^(?:(?:can|could|would) you\s+)?(?:please\s+)?"
+        screen_queries = [re.sub(polite_prefix, "", query) for query in (raw_clean, clean)]
+        if any(re.match(pattern, query) for query in screen_queries for pattern in screen_patterns):
             elapsed_ms = (time.perf_counter() - t0) * 1000
             logger.info(f"[ROUTER] Fast-path classified as SCREEN_ANALYSIS (Latency={elapsed_ms:.2f}ms)")
             return StructuredRequest(
@@ -597,6 +627,7 @@ class IntelligenceRouter:
         }
 
         if (intent in deterministic_intents or
+            intent.startswith(("typing.", "message.", "project.")) or
             intent.startswith("application.") or
             intent.startswith("desktop.") or
             intent.startswith("desktop_interaction.") or

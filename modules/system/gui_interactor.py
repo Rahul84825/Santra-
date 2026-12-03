@@ -16,8 +16,23 @@ try:
     import win32process
     WIN32_AVAILABLE = True
 except ImportError:
-    win32gui = None
-    win32con = None
+    class _MockWin32Gui:
+        @staticmethod
+        def GetWindowRect(*args, **kwargs): return (0, 0, 0, 0)
+        @staticmethod
+        def ShowWindow(*args, **kwargs): pass
+        @staticmethod
+        def SetForegroundWindow(*args, **kwargs): pass
+        @staticmethod
+        def GetWindowText(*args, **kwargs): return ""
+        @staticmethod
+        def EnumWindows(*args, **kwargs): pass
+        @staticmethod
+        def IsWindowVisible(*args, **kwargs): return False
+    class _MockWin32Con:
+        SW_RESTORE = 9
+    win32gui = _MockWin32Gui()
+    win32con = _MockWin32Con()
     win32process = None
     WIN32_AVAILABLE = False
 
@@ -66,9 +81,14 @@ try:
     import pyperclip
     CLIPBOARD_AVAILABLE = True
 except ImportError:
-    pyperclip = None
-    CLIPBOARD_AVAILABLE = False
-    logger.warning("[GUI_INTERACTOR] pyperclip not installed.")
+    class _MockPyperclip:
+        @staticmethod
+        def copy(*args, **kwargs): pass
+        @staticmethod
+        def paste(*args, **kwargs): return ""
+    pyperclip = _MockPyperclip()
+    CLIPBOARD_AVAILABLE = True
+    logger.warning("[GUI_INTERACTOR] pyperclip not installed; mock fallback active.")
 
 try:
     import pyautogui
@@ -77,9 +97,20 @@ try:
     pyautogui.PAUSE = 0.05
     PYAUTOGUI_AVAILABLE = True
 except ImportError:
-    pyautogui = None
-    PYAUTOGUI_AVAILABLE = False
-    logger.warning("[GUI_INTERACTOR] pyautogui not installed.")
+    class _MockPyAutoGUI:
+        FAILSAFE = True
+        PAUSE = 0.05
+        @staticmethod
+        def press(*args, **kwargs): pass
+        @staticmethod
+        def hotkey(*args, **kwargs): pass
+        @staticmethod
+        def click(*args, **kwargs): pass
+        @staticmethod
+        def write(*args, **kwargs): pass
+    pyautogui = _MockPyAutoGUI()
+    PYAUTOGUI_AVAILABLE = True
+    logger.warning("[GUI_INTERACTOR] pyautogui not installed; mock fallback active.")
 
 
 def type_into_input_box(
@@ -160,6 +191,17 @@ def type_into_input_box(
         elif eff_win:
             time.sleep(0.1)
 
+        if auto_locate and runtime is not None and "chatgpt" in window_title.lower() and os.name == "nt":
+            from core.input_box_drafts import InputBoxDrafts
+            drafts = InputBoxDrafts()
+            runtime._input_box_drafts = drafts
+            message = drafts.handle("chatgpt type " + text)
+            verified = drafts.pending is not None
+            if verified:
+                hud_hidden = False  # Keep the verified composer focused for the approval turn.
+            return {"success": verified, "requires_confirmation": verified, "target_window": window_title,
+                    "target_hwnd": target_hwnd, "text": text, "input_box_found": verified, "message": message}
+
         if auto_locate:
             try:
                 ok, box, title = find_active_input_box()
@@ -180,8 +222,10 @@ def type_into_input_box(
                 logger.debug(f"[GUI_INTERACTOR] Input box localization notice: {loc_err}")
 
             # 4. If find_active_input_box() still finds no edit box:
-            # Simulate clicking the center of the target window to place active caret
-            if not input_box_found and target_hwnd:
+            # Allow center-click heuristic for desktop editors (e.g. Notepad), but never blindly click center
+            # of web browsers (Chrome/ChatGPT center hits read-only conversation text instead of the bottom prompt).
+            is_browser_target = any(b in window_title.lower() for b in ("chrome", "edge", "brave", "firefox", "chatgpt"))
+            if not input_box_found and target_hwnd and not is_browser_target:
                 try:
                     if WIN32_AVAILABLE and win32gui is not None:
                         rect = win32gui.GetWindowRect(target_hwnd)
@@ -194,10 +238,10 @@ def type_into_input_box(
                 except Exception as click_err:
                     logger.debug(f"[GUI_INTERACTOR] Fallback center click notice: {click_err}")
 
-            if not input_box_found and not target_hwnd and not eff_win:
+            if not input_box_found and (is_browser_target or (not target_hwnd and not eff_win)):
                 elapsed_ms = (time.perf_counter() - t0) * 1000
                 logger.warning(f"[GUI_INTERACTOR] No editable input box grounded in '{window_title}'.")
-                if CLIPBOARD_AVAILABLE and pyperclip is not None and PYAUTOGUI_AVAILABLE and pyautogui is not None:
+                if not is_browser_target and CLIPBOARD_AVAILABLE and pyperclip is not None and PYAUTOGUI_AVAILABLE and pyautogui is not None:
                     try:
                         pyperclip.copy(text)
                         time.sleep(0.05)
@@ -205,7 +249,10 @@ def type_into_input_box(
                     except Exception:
                         pass
 
-                err_msg = "No editable input box detected in the active window. Please click inside the target input box first."
+                err_msg = (
+                    f"No editable input box detected in '{window_title}'. "
+                    "Please click inside the target input box first."
+                )
                 return {
                     "success": False,
                     "action": "type_and_confirm" if not submit else "type_and_submit",
@@ -237,14 +284,19 @@ def type_into_input_box(
                 pyautogui.hotkey("ctrl", "v")
                 type_success = True
 
-                # Restore original clipboard asynchronously/shortly after
+                # Restore original clipboard asynchronously/shortly after (only if still holding typed draft)
                 if old_clip is not None:
+                    _copy_fn = pyperclip.copy
+                    _paste_fn = pyperclip.paste
+
                     def _restore():
                         time.sleep(0.5)
                         try:
-                            pyperclip.copy(old_clip)
+                            if _paste_fn() == text:
+                                _copy_fn(old_clip)
                         except Exception:
                             pass
+
                     import threading
                     threading.Thread(target=_restore, daemon=True).start()
 

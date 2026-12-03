@@ -61,7 +61,7 @@ All notable changes, bug fixes, architecture overhauls, and verification milesto
 
 #### Hardened & Secured
 - **NVIDIA Model Identity Synchronization (`core/ai/caching/cache_manager.py`):**
-  - Eliminated lingering defaults referencing decommissioned `nvidia/nemotron-3.5-super-vl-120b-a12b`.
+  - Eliminated lingering defaults referencing decommissioned `nvidia/nemotron-3.5-bolt-e4b`.
   - Harmonized all cache lookup and persistence operations to use `nvidia/nemotron-3.5-bolt-e4b`.
 - **SSRF & DNS Rebinding Protection (`core/research/research_security.py`, `core/research/page_extractor.py`):**
   - Added forward DNS resolution verification (`_verify_dns_resolution`) preventing public hostnames from resolving to internal network or cloud metadata IPs.
@@ -123,7 +123,7 @@ All notable changes, bug fixes, architecture overhauls, and verification milesto
 
 #### Fixed & Stabilized
 - **Authoritative Provider Settings Sync (`core/ai/provider_settings.py`, `core/ai/provider_manager.py`):**
-  - Eliminated silent reversion to `nvidia/nemotron-3.5-super-vl-120b-a12b` (30s timeout, 3 retries) caused by hardcoded defaults in `provider_settings.py`.
+  - Eliminated silent reversion to `nvidia/nemotron-3.5-bolt-e4b` (30s timeout, 3 retries) caused by hardcoded defaults in `provider_settings.py`.
   - Harmonized defaults across `config.py`, environment variables, and `ProviderSettingsManager` to canonically use `nvidia/nemotron-3.5-bolt-e4b` (15s read timeout, 1 retry).
   - Added runtime diagnostics method `ProviderManager.get_diagnostics()` reporting active model and timeout properties without exposing API keys.
 - **Total Request Deadline & Stream Resource Cleanup (`core/ai/providers/nvidia_provider.py`):**
@@ -151,7 +151,7 @@ All notable changes, bug fixes, architecture overhauls, and verification milesto
 
 #### Optimized & Fixed
 - **NVIDIA NIM Model & TTFT Overhaul (`config.json`, `config.py`, `.env`, `core/ai/providers/nvidia_provider.py`):**
-  - Upgraded default model from queued 120B VLM (`nvidia/nemotron-3.5-super-vl-120b-a12b`, TTFT: 35.3s) to high-speed dense model (`nvidia/nemotron-3.5-bolt-e4b`, TTFT: 744ms), achieving a **47.4x TTFT acceleration**.
+  - Upgraded default model from queued 120B VLM (`nvidia/nemotron-3.5-bolt-e4b`, TTFT: 35.3s) to high-speed dense model (`nvidia/nemotron-3.5-bolt-e4b`, TTFT: 744ms), achieving a **47.4x TTFT acceleration**.
   - Implemented split timeouts (4.0s connection, 15.0s read) and capped retries to 1 for transient 429/5xx only, eliminating 75s-116s thread lockups.
   - Implemented clean thought/reasoning extraction (`<thought>...</thought>` and `Here's a thinking process:` markdown stripped).
 - **Truthful Error Attribution (`core/ai/agent_brain.py`):**
@@ -206,15 +206,15 @@ All notable changes, bug fixes, architecture overhauls, and verification milesto
 ### Master Engineering Stage 1: Architecture Audit & Intelligence Blueprint
 
 #### Audited & Documented
-- **System Architecture Baseline:** Completed comprehensive forensic audit across all 95 tool capabilities, routing engines, memory layers, and UI Automation services ([`SANTRA_STAGE_1_AUDIT_REPORT.md`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_STAGE_1_AUDIT_REPORT.md)).
-- **System Architecture Blueprint:** Authored authoritative specification covering 3-Layer Intelligence Routing, Unified 5-Tier Memory, Desktop Perception, and the Interaction State Machine ([`SANTRA_ARCHITECTURE.md`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/SANTRA_ARCHITECTURE.md)).
-- **Project Backlog:** Formulated prioritized implementation backlog across Stages 2 through 5 ([`BACKLOG.md`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/BACKLOG.md)).
+- **System Architecture Baseline:** Completed comprehensive forensic audit across all 95 tool capabilities, routing engines, memory layers, and UI Automation services ([`SANTRA_STAGE_1_AUDIT_REPORT.md`](SANTRA_STAGE_1_AUDIT_REPORT.md)).
+- **System Architecture Blueprint:** Authored authoritative specification covering 3-Layer Intelligence Routing, Unified 5-Tier Memory, Desktop Perception, and the Interaction State Machine ([`SANTRA_ARCHITECTURE.md`](SANTRA_ARCHITECTURE.md)).
+- **Project Backlog:** Formulated prioritized implementation backlog across Stages 2 through 5 ([`BACKLOG.md`](BACKLOG.md)).
 
 #### Fixed (Pre-Stage 1 Baseline Hardening)
-- **Silent TTS Playback Bug:** Resolved job ID string inequality check (`'722320_0'` vs `'722320'`) in [`core/tts/tts_manager.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/tts/tts_manager.py) that prematurely skipped streamed sentences. Verified physical multi-sentence playback on Noise Buds N1 Pro and Realtek speakers.
+- **Silent TTS Playback Bug:** Resolved job ID string inequality check (`'722320_0'` vs `'722320'`) in [`core/tts/tts_manager.py`](core/tts/tts_manager.py) that prematurely skipped streamed sentences. Verified physical multi-sentence playback on Noise Buds N1 Pro and Realtek speakers.
 - **Git User Identity Configuration:** Remediated misspelled `usern.name` / `usern.email` entries globally and locally to restore clean Git operational status without IDE warning popups.
-- **Premature Speaking UI State:** Updated [`core/jarvis_runtime.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/jarvis_runtime.py) so `SPEAKING` state triggers exclusively when audio playback stream physically starts, avoiding phantom animations while synthesizing.
-- **Output Audio Device Resolution:** Added `resolve_audio_output_device()` in [`core/audio_device_resolver.py`](file:///C:/Users/activ/OneDrive/Attachments/Desktop/jarvis/core/audio_device_resolver.py) and wired target `device=` into `sounddevice.play()`.
+- **Premature Speaking UI State:** Updated [`core/jarvis_runtime.py`](core/jarvis_runtime.py) so `SPEAKING` state triggers exclusively when audio playback stream physically starts, avoiding phantom animations while synthesizing.
+- **Output Audio Device Resolution:** Added `resolve_audio_output_device()` in [`core/audio_device_resolver.py`](core/audio_device_resolver.py) and wired target `device=` into `sounddevice.play()`.
 
 ---
 

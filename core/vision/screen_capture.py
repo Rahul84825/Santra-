@@ -67,7 +67,7 @@ class ScreenCaptureManager:
             elif target == CaptureTarget.SELECTED_WINDOW and hwnd:
                 image = self._capture_window_by_hwnd(hwnd)
             elif target == CaptureTarget.REGION and region:
-                image = self._capture_region(region)
+                image = self._run_in_attached_thread(lambda: self._capture_region(region))
             elif target == CaptureTarget.ALL_SCREENS:
                 image = self._capture_all_screens()
             else:
@@ -321,7 +321,6 @@ class ScreenCaptureManager:
 
     def _capture_region(self, region: ScreenRegion) -> Image.Image:
         """Captures a specific bounding region (x, y, w, h)."""
-        self._attach_thread_to_input_desktop()
         x1 = region.x
         y1 = region.y
         x2 = region.x + region.width
@@ -341,7 +340,6 @@ class ScreenCaptureManager:
 
     def _capture_via_win32_gdi(self) -> Image.Image:
         """Low-level Windows GDI BitBlt capture."""
-        self._attach_thread_to_input_desktop()
         import win32gui
         import win32ui
         import win32con
@@ -395,6 +393,7 @@ class ScreenCaptureManager:
         draw.text((40, 40), "JARVIS Screen Capture (Virtual Desktop Context)", fill=(240, 249, 255))
         draw.text((40, 70), f"Scope: {target.value.upper()}", fill=(147, 197, 253))
         draw.text((40, 100), f"Status: Active | Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}", fill=(148, 163, 184))
+        img.info["capture_error"] = reason
         draw.text((40, 130), f"Note: {reason}", fill=(251, 146, 60))
         return img
 

@@ -102,11 +102,13 @@ class ExplainEngine:
         screen_changed = False
         if session and not force_fresh_capture:
             try:
-                from core.vision.screen_capture import ScreenCaptureManager
-                ScreenCaptureManager._attach_thread_to_input_desktop()
-                import win32gui
-                curr_hwnd = win32gui.GetForegroundWindow()
-                curr_title = win32gui.GetWindowText(curr_hwnd)
+                if capture_target == CaptureTarget.ACTIVE_WINDOW:
+                    from modules.system.screen_perception import get_top_visible_window
+                    curr_hwnd, curr_title = get_top_visible_window()
+                else:
+                    import win32gui
+                    curr_hwnd = win32gui.GetForegroundWindow()
+                    curr_title = win32gui.GetWindowText(curr_hwnd)
                 screen_changed = session.has_screen_changed(curr_hwnd, curr_title)
             except Exception:
                 screen_changed = False

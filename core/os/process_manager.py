@@ -1,5 +1,8 @@
 import logging
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 import subprocess
 from typing import List, Dict, Any, Optional
 

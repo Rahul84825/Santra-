@@ -4,8 +4,6 @@ from typing import Tuple, Dict, Any
 from pathlib import Path
 
 from core.platform.base_platform import BasePlatform
-from core.platform.windows_platform import WindowsPlatform
-from core.platform.linux_platform import LinuxPlatform
 
 logger = logging.getLogger("Jarvis.PlatformManager")
 
@@ -20,8 +18,10 @@ class PlatformManager:
     def _create_platform_instance(self) -> BasePlatform:
         sys_name = self._current_os.lower()
         if sys_name == "windows":
+            from core.platform.windows_platform import WindowsPlatform
             return WindowsPlatform()
         elif sys_name == "linux":
+            from core.platform.linux_platform import LinuxPlatform
             return LinuxPlatform()
         else:
             logger.warning(f"Unsupported platform: {self._current_os}. Instantiating BasePlatform fallback.")

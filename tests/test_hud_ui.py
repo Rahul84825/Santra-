@@ -39,13 +39,17 @@ class TestHolographicHUDWindow(unittest.TestCase):
         """Verify window is frameless, stays on top, and has translucent background."""
         flags = self.window.windowFlags()
         self.assertTrue(bool(flags & Qt.WindowType.FramelessWindowHint), "FramelessWindowHint must be set")
-        self.assertTrue(bool(flags & Qt.WindowType.WindowStaysOnTopHint), "WindowStaysOnTopHint must be set")
+        self.assertFalse(bool(flags & Qt.WindowType.WindowStaysOnTopHint), "The HUD must allow the target application to come forward")
         self.assertTrue(
             self.window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground),
             "WA_TranslucentBackground must be True for glassmorphic styling"
         )
-        self.assertGreaterEqual(self.window.minimumWidth(), 900)
-        self.assertGreaterEqual(self.window.minimumHeight(), 600)
+        available = self.window.screen().availableGeometry()
+        expected_min_w = min(900, max(360, available.width() - 24))
+        expected_min_h = min(600, max(460, available.height() - 40))
+        self.assertGreaterEqual(self.window.minimumWidth(), expected_min_w)
+        self.assertGreaterEqual(self.window.minimumHeight(), expected_min_h)
+        self.assertLessEqual(self.window.minimumSizeHint().width(), available.width(), "HUD must fit within screen width")
 
     def test_02_all_twenty_one_signals_present(self):
         """Verify that all 21 historical and runtime signals are preserved on MainWindow."""

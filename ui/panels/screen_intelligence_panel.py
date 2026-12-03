@@ -10,7 +10,7 @@ Provides non-blocking one-click triggers for:
 """
 
 import logging
-from typing import Optional, Callable
+from typing import Any, Optional, Callable
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit, QApplication
@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 
 from ui.widgets.hud_frame import HUDFrame
 from core.vision.explain_engine import explain_engine, ExplanationStyle
-from core.vision.screen_understanding import screen_understanding_engine
+from core.vision.models import CaptureTarget
 from core.files.file_creator import file_creator
 
 logger = logging.getLogger("Jarvis.ScreenIntelligencePanel")
@@ -29,8 +29,9 @@ class ScreenAnalysisWorker(QThread):
     analysis_completed = pyqtSignal(dict)
     analysis_failed = pyqtSignal(str)
 
-    def __init__(self, query: str = "Explain what is visible on my screen.", provider_manager: Optional[Any] = None, explain_engine: Optional[Any] = None):
+    def __init__(self, query: str = "Explain what is visible on my screen.", provider_manager: Optional[Any] = None, explain_engine: Optional[Any] = None, fresh: bool = False):
         super().__init__()
+        self.fresh = fresh
         self.query = query
         self.provider_manager = provider_manager
         self._custom_explain_engine = explain_engine
@@ -38,7 +39,10 @@ class ScreenAnalysisWorker(QThread):
     def run(self):
         try:
             active_engine = self._custom_explain_engine or explain_engine
-            explanation = active_engine.explain(self.query, provider_manager=self.provider_manager)
+            explanation = active_engine.explain(
+                self.query, provider_manager=self.provider_manager,
+                force_fresh_capture=self.fresh, capture_target=CaptureTarget.ACTIVE_WINDOW
+            )
             self.analysis_completed.emit({
                 "summary": explanation.summary,
                 "important_points": explanation.important_points,
@@ -74,7 +78,7 @@ class ScreenIntelligencePanel(HUDFrame):
         # Action Buttons Layout (Grid / Flow)
         btn_layout_1 = QHBoxLayout()
         self.btn_analyze = QPushButton("🔍 Analyze Screen")
-        self.btn_analyze.clicked.connect(lambda: self.trigger_analysis("Explain what is on my screen in simple terms."))
+        self.btn_analyze.clicked.connect(lambda: self.trigger_analysis("Explain what is on my screen in simple terms.", fresh=True))
         btn_layout_1.addWidget(self.btn_analyze)
 
         self.btn_points = QPushButton("📌 Key Points")
@@ -120,13 +124,15 @@ class ScreenIntelligencePanel(HUDFrame):
 
         self.layout.addLayout(util_layout)
 
-    def trigger_analysis(self, prompt: str):
+    def trigger_analysis(self, prompt: str, fresh: bool = False):
         """Starts asynchronous screen analysis."""
+        if self._worker and self._worker.isRunning():
+            return
         self.status_label.setText("Status: Analyzing screen...")
         self.btn_analyze.setEnabled(False)
         self.text_preview.setPlainText("Capturing screen and analyzing context...")
 
-        self._worker = ScreenAnalysisWorker(query=prompt, provider_manager=self.provider_manager)
+        self._worker = ScreenAnalysisWorker(query=prompt, provider_manager=self.provider_manager, fresh=fresh or not self._current_explanation_text)
         self._worker.analysis_completed.connect(self._on_analysis_completed)
         self._worker.analysis_failed.connect(self._on_analysis_failed)
         self._worker.start()

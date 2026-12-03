@@ -58,10 +58,18 @@ def run_headless(guard=None):
 
 def run_ui_mode(start_minimized=False, guard=None):
     logger.info("Initializing Santra in UI GUI Dashboard Mode.")
-    from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
-    from PyQt6.QtGui import QAction
-    from ui.main_window import MainWindow
+    try:
+        from PyQt6.QtCore import QTimer, Qt
+        from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
+        from PyQt6.QtGui import QAction
+        from ui.main_window import MainWindow
+    except ImportError as e:
+        logger.warning(f"PyQt6 is not installed ({e}). Falling back to Headless Voice Core mode.")
+        print(f"\n[NOTICE] PyQt6 is not installed in the active Python environment ({e}).")
+        print("--> Falling back to Headless Voice Core mode.")
+        print("--> To launch the full Arc Reactor HUD GUI, install PyQt6: pip install PyQt6\n")
+        run_headless(guard=guard)
+        return
 
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
@@ -91,7 +99,7 @@ def run_ui_mode(start_minimized=False, guard=None):
 
     # Connect runtime observers to UI signals
     runtime.register_observers(
-        on_status_change=lambda status: (safe_emit(window.sig_status_changed, status), update_tray_status(status)),
+        on_status_change=lambda status: safe_emit(window.sig_status_changed, status),
         on_speech_text=lambda text: safe_emit(window.sig_speech_text_updated, text),
         on_pipeline_stage=lambda raw, norm, intent, exec_str, resp, state, turn_id="": safe_emit(window.sig_pipeline_stage_updated, raw, norm, intent, exec_str, resp, state, str(turn_id or '')),
         on_action_complete=lambda action, success, msg: safe_emit(window.sig_last_action_updated, action, success, msg),
@@ -244,6 +252,7 @@ def run_ui_mode(start_minimized=False, guard=None):
         if reason in (QSystemTrayIcon.ActivationReason.DoubleClick, QSystemTrayIcon.ActivationReason.Trigger)
         else None
     )
+    window.sig_status_changed.connect(update_tray_status, Qt.ConnectionType.QueuedConnection)
     update_tray_status("STANDBY")
 
     runtime.start()
@@ -288,5 +297,11 @@ def main():
         run_ui_mode(start_minimized=start_in_bg, guard=guard)
 
 if __name__ == "__main__":
+    from launcher import find_python_interpreter
+    import subprocess
+    py, pyw = find_python_interpreter()
+    selected = pyw if Path(sys.executable).stem.lower() == "pythonw" else py
+    if selected != Path(sys.executable).resolve():
+        sys.exit(subprocess.call([str(selected), str(Path(__file__).resolve()), *sys.argv[1:]]))
     main()
 

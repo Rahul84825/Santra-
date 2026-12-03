@@ -67,6 +67,12 @@ class ProviderManager:
     @property
     def active_provider_key(self) -> str:
         self._sync_with_settings()
+        prov_cfg = getattr(config, "ai_provider", "").lower().strip()
+        if prov_cfg and prov_cfg not in ["default", "auto"]:
+            if prov_cfg in ["nvidia", "nemotron"]:
+                return "nvidia"
+            return prov_cfg
+
         def_model = os.environ.get("JARVIS_DEFAULT_MODEL", "").lower().strip()
         if def_model:
             if "ollama" in def_model: return "ollama"
@@ -75,12 +81,6 @@ class ProviderManager:
             if "claude" in def_model or "openrouter" in def_model: return "openrouter"
             if "gemini" in def_model: return "gemini"
             if "cerebras" in def_model or "groq" in def_model: return "cerebras"
-
-        prov_cfg = getattr(config, "ai_provider", "").lower().strip()
-        if prov_cfg and prov_cfg not in ["default", "auto"]:
-            if prov_cfg in ["nvidia", "nemotron"]:
-                return "nvidia"
-            return prov_cfg
 
         # Check eligible providers in priority order
         eligible = self.settings.get_eligible_providers("text")
@@ -188,6 +188,10 @@ class ProviderManager:
         else:
             explicit_prov_key = explicit_prov_cfg
 
+        if explicit_prov_key == "local":
+            if req_capability != "text":
+                return None
+            return self._providers["local"].generate_response(messages, context=ctx)
         if explicit_prov_key == "none":
             return None
 

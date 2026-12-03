@@ -7,7 +7,10 @@ and bounded output clipping [-1.0, 1.0].
 
 import math
 import logging
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from typing import Optional, Tuple
 
 logger = logging.getLogger("Jarvis.AudioResampler")
@@ -45,14 +48,14 @@ class AudioResampler:
             else:
                 self.history_len = max(64, self.down * 4)
 
-            self._history = np.zeros(self.history_len, dtype=np.float32)
+            self._history = np.zeros(self.history_len, dtype=np.float32) if np is not None else []
         else:
             self.up = 1
             self.down = 1
             self.history_len = 0
             self._history = None
 
-    def resample(self, indata: np.ndarray) -> np.ndarray:
+    def resample(self, indata):
         """Resamples input float32 array (frames, 1) or (frames,) to target_rate.
         Guarantees:
         - Exact output frame count matching time duration

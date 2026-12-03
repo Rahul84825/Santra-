@@ -13,7 +13,10 @@ import time
 import logging
 from enum import Enum
 from typing import Dict, Any, Optional, List
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 logger = logging.getLogger("Jarvis.VerificationEngine")
 

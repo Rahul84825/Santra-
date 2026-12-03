@@ -4,7 +4,11 @@ Renders responsive spectrum bars reacting to voice activity and TTS playback.
 """
 
 import math
-import numpy as np
+import random
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QLinearGradient
 from PyQt6.QtWidgets import QWidget
@@ -21,7 +25,7 @@ class AudioWaveformVisualizer(QWidget):
         self.setMinimumWidth(200)
 
         self._bars = bars
-        self._heights = np.zeros(bars)
+        self._heights = np.zeros(bars) if np is not None else [0.0] * bars
         self._state = JarvisUIState.STANDBY
         self._config = STATE_CONFIGS[self._state]
         self._phase = 0.0
@@ -48,17 +52,23 @@ class AudioWaveformVisualizer(QWidget):
             self._phase += 0.22
             for i in range(self._bars):
                 # Harmonic wave equation with slight random perturbation
+                rand_val = np.random.uniform(-0.1, 0.1) if np is not None else random.uniform(-0.1, 0.1)
                 v = (
                     math.sin(self._phase + i * 0.28) * 0.45 +
                     math.sin(self._phase * 1.7 + i * 0.6) * 0.35 +
-                    np.random.uniform(-0.1, 0.1)
+                    rand_val
                 )
                 self._heights[i] = max(0.06, abs(v))
             self.update()
         else:
-            if np.any(self._heights > 0.02):
-                self._heights *= 0.82
-                self.update()
+            if np is not None:
+                if np.any(self._heights > 0.02):
+                    self._heights *= 0.82
+                    self.update()
+            else:
+                if any(h > 0.02 for h in self._heights):
+                    self._heights = [h * 0.82 for h in self._heights]
+                    self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)

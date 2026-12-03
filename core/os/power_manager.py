@@ -253,7 +253,7 @@ class PowerManager:
                 pct = int(round(batt.percent))
                 power_plugged = bool(batt.power_plugged)
                 # psutil docs: secsleft is -1 (POWER_TIME_UNMATCHED/calculating) or -2 (POWER_TIME_UNLIMITED/plugged in)
-                if batt.secsleft is not None and int(batt.secsleft) > 0:
+                if batt.secsleft is not None and 0 < int(batt.secsleft) < 0xFFFFFFFF:
                     secsleft = int(batt.secsleft)
                 is_charging = power_plugged
         except Exception as pe:

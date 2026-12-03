@@ -216,7 +216,19 @@ class ApplicationResolver:
                     display_name=display_name
                 )
 
-        # 3. CHECK DISCOVERED APPLICATIONS CATALOGUE DYNAMICALLY (Zero hardcoding)
+        # 3. CHECK KNOWN WEBSITE LINKS REGISTRY
+        if clean in self._link_definitions:
+            link_url = self._link_definitions[clean]
+            logger.info(f"[RESOLVER] Target '{clean}' resolved from links.json as WEBSITE -> {link_url}")
+            return ResolvedTarget(
+                original_target=raw_target,
+                target_type=TargetType.WEBSITE,
+                canonical_name=clean,
+                url=link_url,
+                display_name=clean.title()
+            )
+
+        # 4. CHECK DISCOVERED APPLICATIONS CATALOGUE DYNAMICALLY (Zero hardcoding)
         try:
             from core.apps.application_discovery import app_discovery
             disc_app, _ = app_discovery.find_application(clean)
@@ -237,18 +249,6 @@ class ApplicationResolver:
                 )
         except Exception as e:
             logger.debug(f"[RESOLVER] Dynamic application discovery query error: {e}")
-
-        # 4. CHECK KNOWN WEBSITE LINKS REGISTRY
-        if clean in self._link_definitions:
-            link_url = self._link_definitions[clean]
-            logger.info(f"[RESOLVER] Target '{clean}' resolved from links.json as WEBSITE -> {link_url}")
-            return ResolvedTarget(
-                original_target=raw_target,
-                target_type=TargetType.WEBSITE,
-                canonical_name=clean,
-                url=link_url,
-                display_name=clean.title()
-            )
 
         # 5. UNKNOWN / GENERIC TARGET
         return ResolvedTarget(

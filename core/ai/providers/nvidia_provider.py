@@ -4,7 +4,10 @@ import time
 import re
 import logging
 from typing import List, Dict, Any, Optional, Generator, Tuple
-import requests
+try:
+    import requests
+except ImportError:
+    requests = None
 
 from core.ai.base_provider import BaseAIProvider
 from config import config
@@ -49,6 +52,8 @@ class NvidiaNemotronProvider(BaseAIProvider):
         return f"NVIDIA Nemotron ({self.model.split('/')[-1]})"
 
     def is_available(self) -> bool:
+        if requests is None:
+            return False
         key = self.api_key if self.api_key is not None else (getattr(config, "nvidia_api_key", "") or os.environ.get("NVIDIA_API_KEY", ""))
         return bool(key and len(key.strip()) > 10)
 

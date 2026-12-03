@@ -5,7 +5,10 @@ import uuid
 import logging
 import tempfile
 import threading
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from core.lazy_loader import lazy_import
 
 sd = lazy_import("sounddevice")
@@ -52,6 +55,7 @@ class SpeechListener:
         self._is_recovering = False
         self._last_callback_time = 0.0
         self._zero_frame_count = 0
+        self._zero_samples = 0
         self._transient_cooldown_until = 0.0
         self._resample_needed = False
         self._hardware_sample_rate = self.sample_rate
@@ -237,7 +241,7 @@ class SpeechListener:
                         self._resampler = AudioResampler(hw_rate, self.sample_rate)
                     else:
                         self._resampler = None
-                    blocksize = int(2048 * (hw_rate / self.sample_rate)) if resample else 2048
+                    blocksize = round(hw_rate * 0.032)
 
                     self._stream = sd.InputStream(
                         device=input_dev,
@@ -251,6 +255,7 @@ class SpeechListener:
                     self._stream.start()
                     self._last_callback_time = time.time()
                     self._zero_frame_count = 0
+                    self._zero_samples = 0
                     self._is_recovering = False
                     logger.info(f"Speech Listener stream started successfully (device=[{input_dev}] '{dev_name}', Rate={hw_rate}Hz, Resample={resample}).")
                     last_err = None
@@ -344,6 +349,8 @@ class SpeechListener:
             self._recording = True
             self._recording_start_time = time.time()
             self._manual_recording = manual
+            self._active_speech_frame_count = 0
+            self._speech_detected = False
             self._silence_start = None
             self._consecutive_speech_frames = 0
             
@@ -383,8 +390,10 @@ class SpeechListener:
         # Check for sustained absolute zeros (hardware disconnect zombie frames)
         if np.all(indata == 0.0):
             self._zero_frame_count += 1
+            self._zero_samples += len(indata)
         else:
             self._zero_frame_count = 0
+            self._zero_samples = 0
 
         # High-fidelity polyphase band-limited downsampling if hardware runs at a different rate
         if self._resample_needed:
@@ -486,8 +495,8 @@ class SpeechListener:
                             self._audio_buffer = list(self._pre_roll_buffer)
                             self._pre_roll_buffer.clear()
                             self._silence_start = None
-                            self._speech_detected = False
-                            self._active_speech_frame_count = 0
+                            self._speech_detected = True
+                            self._active_speech_frame_count = self._consecutive_speech_frames
                             self._consecutive_speech_frames = 0
                             
                             if self.on_speech_start_cb:
@@ -530,7 +539,7 @@ class SpeechListener:
                     self._active_speech_frame_count = 0
                     self._consecutive_speech_frames = 0
 
-                    calc_rms = float(np.sqrt(np.mean(captured_data**2))) if len(captured_data) > 0 else 0.0
+                    calc_rms = self._speech_window_rms(captured_data)
                     silence_floor = max(0.0075, self._ambient_rms * 1.35)
                     if not speech_was_detected or calc_rms < silence_floor:
                         logger.info(f"VAD: Max duration reached but segment contains no speech (SpeechDetected={speech_was_detected}, RMS={calc_rms:.4f} <= Floor={silence_floor:.4f}, Ambient={self._ambient_rms:.4f}). Discarding without STT.")
@@ -568,7 +577,7 @@ class SpeechListener:
                         self._active_speech_frame_count = 0
                         self._consecutive_speech_frames = 0
 
-                        calc_rms = float(np.sqrt(np.mean(captured_data**2))) if len(captured_data) > 0 else 0.0
+                        calc_rms = self._speech_window_rms(captured_data)
                         silence_floor = max(0.0075, self._ambient_rms * 1.35)
                         # If no sustained speech was detected or total audio energy is at ambient floor, discard without running STT
                         if not speech_was_detected or calc_rms < silence_floor:
@@ -578,6 +587,14 @@ class SpeechListener:
                             return
                         
                         threading.Thread(target=self._save_and_dispatch, args=(captured_data,), name="ListenerSaveThread", daemon=True).start()
+
+    def _speech_window_rms(self, audio):
+        samples = np.asarray(audio).reshape(-1)
+        window = min(len(samples), max(1, round(self.sample_rate * 0.08)))
+        if not window:
+            return 0.0
+        powers = np.cumsum(np.r_[0., np.square(samples)], dtype=np.float64)
+        return float(np.sqrt(np.max(powers[window:] - powers[:-window]) / window))
 
     def _save_and_dispatch(self, audio_data):
         """Encodes float32 samples to 16-bit WAV and triggers end-of-speech callback."""
@@ -592,7 +609,7 @@ class SpeechListener:
                     self.on_speech_end_cb("")
                 return
 
-            calc_rms = float(np.sqrt(np.mean(audio_arr**2)))
+            calc_rms = self._speech_window_rms(audio_arr)
             silence_floor = max(0.0075, self._ambient_rms * 1.35)
             if calc_rms < silence_floor:
                 logger.info(f"Audio segment has negligible energy (RMS={calc_rms:.5f} < {silence_floor:.5f}). Discarding silence without STT.")
@@ -738,7 +755,7 @@ class SpeechListener:
             return False, "Stream inactive"
         if self._last_callback_time > 0 and (time.time() - self._last_callback_time > 2.0):
             return False, f"Callback timeout ({time.time() - self._last_callback_time:.2f}s)"
-        if self._zero_frame_count > 300 and (self._last_callback_time > 0 and (time.time() - self._last_callback_time > 3.0)):
+        if self._zero_samples >= self._hardware_sample_rate * 4:
             return False, f"Sustained silent/zero frames ({self._zero_frame_count})"
         return True, "Healthy"
 
@@ -822,7 +839,7 @@ class SpeechListener:
             stream_opened = False
             for attempt in range(max_retries + 1):
                 try:
-                    blocksize = int(2048 * (hw_rate / self.sample_rate)) if resample_needed else 2048
+                    blocksize = round(hw_rate * 0.032)
                     self._stream = sd.InputStream(
                         device=new_idx,
                         samplerate=hw_rate,
@@ -873,6 +890,7 @@ class SpeechListener:
                 self._recording = False
                 self._manual_recording = False
                 self._zero_frame_count = 0
+                self._zero_samples = 0
                 self._last_callback_time = time.time()
                 self._transient_cooldown_until = time.time() + 0.35
                 self._is_recovering = False

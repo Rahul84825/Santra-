@@ -16,6 +16,7 @@ import sys
 import time
 import argparse
 import logging
+import subprocess
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any
 
@@ -164,6 +165,11 @@ def launch_santra(args_list=None) -> int:
     # 2. Identify interpreter
     py_exe, pyw_exe = find_python_interpreter()
     logger.info(f"Interpreter       : {py_exe} (Windowless: {pyw_exe.name})")
+
+    selected = pyw_exe if Path(sys.executable).stem.lower() == "pythonw" else py_exe
+    if selected != Path(sys.executable).resolve():
+        flags = sys.argv[1:] if args_list is None else args_list
+        return subprocess.call([str(selected), str(PROJECT_ROOT / "launcher.py"), *flags])
 
     # 3. Load .env safely
     load_environment_safely(PROJECT_ROOT / ".env")

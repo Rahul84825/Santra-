@@ -4,12 +4,16 @@ Manages refcounted camera hardware ownership, frame ingestion background thread,
 vision processing worker, and gesture event dispatching.
 """
 
+from __future__ import annotations
 import os
 import time
 import logging
 import threading
 from typing import Optional, List, Dict, Any, Callable, Tuple
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 from core.lazy_loader import lazy_import
 
 Image = lazy_import("PIL.Image")

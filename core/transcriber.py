@@ -47,6 +47,7 @@ class SpeechTranscriber:
         self._init_lock = threading.Lock()
         self._active_transcriptions = 0
         self._transcription_lock = threading.Lock()
+        self._inference_lock = threading.Lock()
 
         self._ready_event = threading.Event()
 
@@ -248,14 +249,12 @@ class SpeechTranscriber:
 
             self.status = "STT_INITIALIZING"
 
-            from core.system_resource_manager import configure_windows_cuda_dll_directories
             if self.device.lower().strip() == "cpu":
                 target_device, target_compute = "cpu", "int8"
             else:
                 from core.system_resource_manager import configure_windows_cuda_dll_directories
                 configure_windows_cuda_dll_directories()
                 target_device, target_compute = self._determine_target_device()
-            target_device, target_compute = self._determine_target_device()
 
             logger.info(f"[STT] Loading Whisper model '{self.model_size}' (requested: '{self.device}', target: '{target_device}/{target_compute}')...")
 
@@ -552,17 +551,18 @@ class SpeechTranscriber:
 
                     kwargs["vad_parameters"] = dict(min_silence_duration_ms=500)
 
-                try:
+                with self._inference_lock:
+                    try:
 
-                    segs, inf = self._model.transcribe(str(path), **kwargs)
+                        segs, inf = self._model.transcribe(str(path), **kwargs)
 
-                except TypeError:
+                    except TypeError:
 
-                    kwargs.pop("vad_parameters", None)
+                        kwargs.pop("vad_parameters", None)
 
-                    segs, inf = self._model.transcribe(str(path), **kwargs)
+                        segs, inf = self._model.transcribe(str(path), **kwargs)
 
-                return list(segs), inf
+                    return list(segs), inf
 
             try:
 
@@ -692,13 +692,17 @@ class SpeechTranscriber:
 
                 r"\bshut\s+down\b": "shutdown",
 
-                r"\bclothe\b": "close",
-
-                r"\bclothes\b": "close",
+                r"^clothes?\s+(?=(?:chrome|brave|notepad|the window|this tab)\b)": "close ",
 
                 r"\bkrone\b": "chrome",
 
                 r"\bcrome\b": "chrome",
+
+                r"\bchat\s+g\s*p\s*t\b": "ChatGPT",
+
+                r"\bchargivity\b": "ChatGPT",
+
+                r"\bchargeability\b": "ChatGPT",
 
                 r"\bgit\s+hub\b": "GitHub",
 
@@ -807,7 +811,7 @@ class SpeechTranscriber:
                 compression_ratio=max_comp_ratio
             )
 
-            if not val_res.is_valid or val_res.status in ["EMPTY", "TOO_SHORT", "REPETITIVE_HALLUCINATION", "LIKELY_HALLUCINATION", "HALLUCINATION_PHRASE"]:
+            if not val_res.is_valid and val_res.status != 'WAKEWORD_ONLY':
 
                 logger.info(f"[TRANSCRIPT_FILTERED] Discarding invalid transcript: status={val_res.status}, raw='{raw_transcription[:60]}'")
 

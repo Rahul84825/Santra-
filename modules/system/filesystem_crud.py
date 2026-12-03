@@ -149,6 +149,9 @@ def resolve_path(path_input: Union[str, Path, None], destination: Optional[str] 
     p_str = str(path_input).strip()
     p_lower = p_str.lower()
 
+    if not destination and p_lower in {"current directory", "current folder", "current", "this directory", "this folder"}:
+        return BASE_WORKSPACE
+
     # If destination explicitly passed
     if destination:
         base = get_known_folder_dir(destination)
