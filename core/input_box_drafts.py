@@ -1,6 +1,7 @@
 """Voice drafts bound to a verified Windows UI Automation text field."""
 import re
 import time
+import threading
 
 _COMMAND = re.compile(
     r"^(?:(?P<launch>open|launch)\s+)?(?:(?P<app>chrome(?:\s+chat\s*gpt)?|chat\s*gpt(?:\s+(?:in|on)\s+chrome)?|antigravity)"
@@ -9,7 +10,17 @@ _COMMAND = re.compile(
 
 
 def parse_request(text):
-    match = _COMMAND.fullmatch(text.strip())
+    text = re.sub(r"^(?:hey\s+)?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I)
+    suffix = re.fullmatch(r"type\s+(.+?)\s+(?:into|in)\s+(?:my |the )?(?:open )?chat\s*gpt tab[.!?]?", text, re.I | re.S)
+    if suffix:
+        text = "chatgpt type " + suffix[1]
+    right = re.fullmatch(r"type\s+(.+?)\s+(?:into|in) (?:the )?chat\s?box on the right[.!?]?", text, re.I | re.S)
+    if right:
+        text = "type into the input box " + right[1]
+    current = re.fullmatch(r"type\s+(.+?)\s+in this app[.!?]?", text, re.I | re.S)
+    if current and not re.match(r"type\s+(?:in|into)\b", text, re.I):
+        text = "type into the input box " + current[1]
+    match = _COMMAND.fullmatch(text)
     if not match:
         return None
     app = re.sub(r"\s+", " ", (match["app"] or "").lower()).strip()
@@ -21,7 +32,12 @@ def parse_request(text):
     body = match["body"].strip()
     if body.lower() in {"into the input box", "in the input box", "into the chatbox"}:
         body = ""
-    if body.startswith("(") and body.endswith(")"):
+    if app == "antigravity":
+        body = re.sub(r"\s+in(?:to)? (?:the )?right[- ]side chat\s?box[.!?]?$", "", body, flags=re.I)
+    if not app:
+        body = re.sub(r"\s+in this app[.!?]?$", "", body, flags=re.I)
+    pairs = {"(": ")", "'": "'", '"': '"', "\u2018": "\u2019", "\u201c": "\u201d"}
+    if body and body[0] in pairs and body.endswith(pairs[body[0]]):
         body = body[1:-1]
     return app, body
 
@@ -29,6 +45,12 @@ def parse_request(text):
 class InputBoxDrafts:
     def __init__(self):
         self.pending = None
+        self.choice = None
+        self.lock = threading.Lock()
+
+    def remember_choices(self, choices, resume):
+        # Store plain window/tab identities; UIA elements belong to their worker's COM apartment.
+        self.choice = choices, resume, time.monotonic()
 
     @staticmethod
     def _field(app, right_side=False):
@@ -42,7 +64,9 @@ class InputBoxDrafts:
         if not hwnd or win32process.GetWindowThreadProcessId(hwnd)[1] == os.getpid():
             return None
         title = win32gui.GetWindowText(hwnd).lower()
-        if app and ("antigravity" if app == "antigravity" else "chatgpt" if "chatgpt" in app else "chrome") not in title:
+        if "santra" in title and "holographic hud" in title:
+            return None
+        if app == "antigravity" and "antigravity" not in title:
             return None
         root = uia.ElementFromHandle(hwnd)
         win_rect = win32gui.GetWindowRect(hwnd)
@@ -52,6 +76,7 @@ class InputBoxDrafts:
             uia.CreatePropertyCondition(module.UIA_ControlTypePropertyId, module.UIA_EditControlTypeId),
             uia.CreatePropertyCondition(module.UIA_ControlTypePropertyId, module.UIA_DocumentControlTypeId),
         )
+        condition = uia.CreateOrCondition(condition, uia.CreatePropertyCondition(module.UIA_ControlTypePropertyId, module.UIA_ComboBoxControlTypeId))
         edits = root.FindAll(module.TreeScope_Descendants, condition)
         candidates = []
         composer_words = ("prompt", "chat input", "ask anything", "ask chatgpt", "message chatgpt",
@@ -75,17 +100,17 @@ class InputBoxDrafts:
                 # Skip Chrome/Electron outer RootWebArea document containers covering most of the window
                 if ctype == module.UIA_DocumentControlTypeId and el_h > win_height * 0.55 and "prompt-textarea" not in name:
                     continue
-                composer = any(word in name for word in composer_words)
+                composer = any(word in name for word in composer_words) or "work with chatgpt" in name
                 if right_side:
                     if bounds.left + bounds.right < win_rect[0] + win_rect[2]:
                         continue
-                if composer or (app in ("", "chrome") and element.CurrentHasKeyboardFocus):
+                if ((app or right_side) and composer) or (not app and element.CurrentHasKeyboardFocus):
                     candidates.append(element)
             except Exception:
                 continue
 
         # Secondary Chrome/ChatGPT fallback: find prompt-textarea / 'Ask ChatGPT' group/custom composer
-        if not candidates and ("chatgpt" in app or "chatgpt" in title):
+        if not candidates and "chatgpt" in app:
             try:
                 all_cond = uia.CreateTrueCondition()
                 desc = root.FindAll(module.TreeScope_Descendants, all_cond)
@@ -120,16 +145,7 @@ class InputBoxDrafts:
         focused = [element for element in candidates if getattr(element, "CurrentHasKeyboardFocus", False)]
         if len(focused) == 1:
             return hwnd, focused[0]
-        if candidates:
-            # Prefer prompt-textarea or the lowest composer on screen
-            def _score(el):
-                try:
-                    aid = (el.CurrentAutomationId or "").lower()
-                    b = el.CurrentBoundingRectangle
-                    return (2 if "prompt-textarea" in aid else 0, (b.top + b.bottom))
-                except Exception:
-                    return (0, 0)
-            candidates.sort(key=_score, reverse=True)
+        if len(candidates) == 1:
             return hwnd, candidates[0]
         return None
 
@@ -138,23 +154,40 @@ class InputBoxDrafts:
         import comtypes
         comtypes.CoInitialize()
         try:
-            return self._handle(text)
+            with self.lock:
+                return self._handle(text)
         finally:
             comtypes.CoUninitialize()
 
     def _handle(self, text):
         import win32gui
         reply = text.lower().strip(" .!?")
+        if self.choice:
+            choices, resume, started = self.choice
+            self.choice = None
+            if time.monotonic() - started < 60:
+                if reply in {"no", "cancel"}:
+                    return "Cancelled."
+                labels = [label.lower() for label, _ in choices]
+                for index, (label, value) in enumerate(choices):
+                    ordinals = ("first", "second", "third")
+                    by_title = reply in {f"the {label.lower()}", label.lower()}
+                    if by_title and labels.count(label.lower()) > 1:
+                        self.remember_choices(choices, resume)
+                        return "Those titles are identical. Which number in the list?"
+                    if by_title or reply == str(index + 1) or (
+                            index < len(ordinals) and reply in {ordinals[index], "the " + ordinals[index]}):
+                        return resume(value)
         if self.pending and reply in {"yes", "send", "yes send it", "yes, send it", "send it", "no", "cancel", "don't send"}:
-            hwnd, element_id, value, title, created = self.pending
+            hwnd, element_id, value, identity, created, app = self.pending
             self.pending = None
             if reply in {"no", "cancel", "don't send"}:
                 return "I left the draft in place."
-            current_target = self._field("")
+            current_target = self._field(app, right_side=app == "antigravity")
             field = current_target[1] if current_target and current_target[0] == hwnd else None
             if (not field or tuple(field.GetRuntimeId()) != element_id or time.monotonic() - created > 180 or win32gui.GetForegroundWindow() != hwnd
-                    or win32gui.GetWindowText(hwnd) != title or not field.CurrentHasKeyboardFocus
-                    or (value and self._value(field) != value)):
+                    or self._identity(hwnd, field) != identity or not field.CurrentHasKeyboardFocus
+                    or self._value(field) != value):
                 return "The draft or its target changed. I left it unsent."
             import pyautogui
             pyautogui.press("enter")
@@ -165,34 +198,67 @@ class InputBoxDrafts:
             return None
         app, body = request
         self.pending = None
+        return self._insert(app, body, text)
+
+    def _insert(self, app, body, text, choice=None):
+        import win32gui
         if not body:
             return "What would you like me to type?"
+        if app == "chrome":
+            self.remember_choices([("address bar", "address"), ("ChatGPT composer", "chatgpt")],
+                                  lambda destination: self._insert(destination, body, text))
+            return "Where in Chrome: the address bar or the ChatGPT composer?"
+        expected_hwnd = win32gui.GetForegroundWindow()
+        expected_identity = None
         if app:
             if "chatgpt" in app:
                 from core.workspace_interaction import browser_interaction_manager
-                result = browser_interaction_manager.open_or_focus_chatgpt()
+                result = browser_interaction_manager.open_or_focus_chatgpt(choice)
             else:
-                from modules.system.app_control import launch_application
-                result = launch_application(app)
+                from core.workspace_interaction import application_manager
+                app_name = "chrome" if app == "address" else app
+                if not choice and not any(w["title"] for w in application_manager.get_application_windows(app_name)):
+                    from modules.system.app_control import launch_application
+                    launch_application(app_name)
+                result = application_manager.switch_visible_window(app_name, choice)
             if not result.get("success"):
+                if result.get("choices"):
+                    self.remember_choices(result["choices"], lambda selected: self._insert(app, body, text, selected))
                 return result.get("message") or "I could not open the requested application."
-        deadline = time.monotonic() + (6 if app else 1)
+            expected_hwnd = result.get("hwnd")
+            expected_identity = result.get("identity")
+        if app == "address":
+            from core.workspace_interaction.chrome_accessibility import ChromeWindow
+            chrome = ChromeWindow(expected_hwnd)
+            address = chrome.address_bar()
+            address.SetFocus()
+            if not address.CurrentHasKeyboardFocus or win32gui.GetForegroundWindow() != expected_hwnd:
+                return "Chrome did not focus its address bar."
+            value = address.GetCurrentPattern(chrome.api.UIA_ValuePatternId).QueryInterface(chrome.api.IUIAutomationValuePattern)
+            value.SetValue(body)
+            if value.CurrentValue == body and address.CurrentHasKeyboardFocus and win32gui.GetForegroundWindow() == expected_hwnd:
+                return "The text is in the Chrome address bar."
+            return "I could not verify the text in the Chrome address bar."
+        deadline = time.monotonic() + (12 if app else 1)
         while True:
-            target = self._field(app, right_side="right side" in text.lower().split("type", 1)[0])
-            if target:
+            right_side = app == "antigravity" or text.lower().rstrip(".!?").endswith("chat box on the right")
+            target = self._field(app, right_side=right_side)
+            if target and (not expected_hwnd or target[0] == expected_hwnd):
                 break
             if time.monotonic() >= deadline:
-                return "Click the intended input box, then say type into the input box followed by your draft."
+                return "Windows accessibility could not identify a unique editable field in the requested window. Click the intended input box and repeat the draft."
             time.sleep(.2)
         hwnd, field = target
+        identity = self._identity(hwnd, field)
+        if expected_identity and identity != expected_identity:
+            return "The selected ChatGPT tab changed. I paused typing."
         try:
             field.SetFocus()
         except Exception:
             pass
 
-        win_title_low = (win32gui.GetWindowText(hwnd) or "").lower()
         # Chromium web contenteditable boxes often require a real click inside bounds to focus caret
-        if not getattr(field, "CurrentHasKeyboardFocus", False) or "chrome" in win_title_low or "chatgpt" in win_title_low:
+        if hwnd == win32gui.GetForegroundWindow() and not getattr(field, "CurrentHasKeyboardFocus", False):
             try:
                 b = field.CurrentBoundingRectangle
                 if b.right > b.left and b.bottom > b.top:
@@ -224,21 +290,47 @@ class InputBoxDrafts:
         import pyperclip
         import pyautogui
         before = self._value(field)
+        if before is None:
+            return "Windows accessibility could not read the value of this input box."
+        if before == body:
+            self.pending = hwnd, tuple(field.GetRuntimeId()), body, identity, time.monotonic(), app
+            return "Your exact draft is already in the input box. Should I send it?"
+        # Chromium exposes the placeholder paragraph in an empty contenteditable as one LF.
+        if before and not ("chatgpt" in app and before == "\n"):
+            return "The input box already contains a different draft. I left it in place."
         clipboard = pyperclip.paste()
         pyperclip.copy(body)
         try:
+            if hwnd != win32gui.GetForegroundWindow() or not field.CurrentHasKeyboardFocus or self._identity(hwnd, field) != identity:
+                return "The input box lost focus. I paused typing."
             pyautogui.hotkey("ctrl", "v")
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 current = self._value(field)
-                if current and current != before and body in current and hwnd == win32gui.GetForegroundWindow():
-                    self.pending = hwnd, tuple(field.GetRuntimeId()), current, win32gui.GetWindowText(hwnd), time.monotonic()
+                if current == body and hwnd == win32gui.GetForegroundWindow() and field.CurrentHasKeyboardFocus and self._identity(hwnd, field) == identity:
+                    self.pending = hwnd, tuple(field.GetRuntimeId()), current, identity, time.monotonic(), app
                     return "Your draft is in the input box. Should I send it?"
                 time.sleep(.08)
         finally:
             if pyperclip.paste() == body:
                 pyperclip.copy(clipboard)
         return "I could not verify the draft in the input box. Please check the field."
+
+    @staticmethod
+    def _identity(hwnd, field):
+        import win32gui, win32process, psutil
+        from core.workspace_interaction.chrome_accessibility import ChromeWindow
+        if psutil.Process(win32process.GetWindowThreadProcessId(hwnd)[1]).name().lower() == "chrome.exe":
+            return ChromeWindow(hwnd).identity()
+        import comtypes.client
+        module = comtypes.client.GetModule("UIAutomationCore.dll")
+        uia = comtypes.client.CreateObject(module.CUIAutomation, interface=module.IUIAutomation)
+        ancestor = field
+        while ancestor:
+            if ancestor.CurrentControlType == module.UIA_DocumentControlTypeId and ancestor.CurrentName:
+                return hwnd, tuple(ancestor.GetRuntimeId()), ancestor.CurrentName
+            ancestor = uia.RawViewWalker.GetParentElement(ancestor)
+        return hwnd, win32gui.GetWindowText(hwnd)
 
     @staticmethod
     def _value(field):
@@ -252,4 +344,4 @@ class InputBoxDrafts:
             return field.GetCurrentPattern(module.UIA_TextPatternId).QueryInterface(module.IUIAutomationTextPattern).DocumentRange.GetText(-1) or ""
         except Exception:
             pass
-        return ""
+        return None

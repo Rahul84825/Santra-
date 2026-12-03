@@ -252,6 +252,31 @@ class ApplicationManager:
             logger.debug(f"[APP_MANAGER] Window activation error for HWND {hwnd}: {e}")
             return False
 
+    def describe_windows(self, windows=None, foreground=None):
+        import win32gui
+        foreground = foreground or win32gui.GetForegroundWindow()
+        windows = self.get_application_windows("") if windows is None else windows
+        windows = [w for w in windows if w["title"] and win32gui.IsWindow(w["hwnd"]) and not win32gui.GetWindow(w["hwnd"], 4)]
+        titles = [f"{w['title']} ({w['process_name']})" for w in windows]
+        return {"success": bool(titles), "message": f"Foreground: {win32gui.GetWindowText(foreground)}. Open windows: " + ", ".join(titles)}
+
+    def switch_visible_window(self, app_name, choice=None, windows=None):
+        import win32gui
+        from modules.system.gui_interactor import focus_window_by_hwnd
+        windows = self.get_application_windows(app_name) if windows is None else windows
+        windows = [w for w in windows if w["title"] and win32gui.IsWindow(w["hwnd"])]
+        if choice is not None:
+            windows = [w for w in windows if (w["hwnd"], w["pid"], w["title"]) == choice]
+        if len(windows) > 1:
+            return {"success": False, "choices": [(w["title"], (w["hwnd"], w["pid"], w["title"])) for w in windows],
+                    "message": "Which window: " + " or ".join(w["title"] for w in windows) + "?"}
+        if not windows:
+            return {"success": False, "message": f"No visible {app_name} window was found."}
+        window = windows[0]
+        focus_window_by_hwnd(window["hwnd"])
+        ok = win32gui.GetForegroundWindow() == window["hwnd"]
+        return {**window, "success": ok, "message": f"Switched to {window['title']}." if ok else f"Windows could not foreground {window['title']}."}
+
     def activate_application(self, app_name: str) -> Dict[str, Any]:
         """Activates an existing running instance of the application if present."""
         wins = self.get_application_windows(app_name)

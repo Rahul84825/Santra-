@@ -54,8 +54,16 @@ class BrowserInteractionManager:
     # -------------------------------------------------------------------------
     # ChatGPT Navigation & Tab Discovery
     # -------------------------------------------------------------------------
-    def open_or_focus_chatgpt(self) -> Dict[str, Any]:
+    def open_or_focus_chatgpt(self, choice=None) -> Dict[str, Any]:
         """Finds existing ChatGPT tab or navigates to it in the active Chrome instance."""
+        if self._is_windows:
+            import comtypes
+            from .chrome_accessibility import open_verified_chatgpt
+            comtypes.CoInitialize()
+            try:
+                return open_verified_chatgpt(self, choice)
+            finally:
+                comtypes.CoUninitialize()
         # 1. Check CDP for existing ChatGPT tab
         if self.cdp.is_available():
             tabs = self.cdp.list_tabs()

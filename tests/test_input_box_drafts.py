@@ -1,11 +1,54 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from core.input_box_drafts import parse_request
+from core.input_box_drafts import InputBoxDrafts, parse_request
 from modules.system import gui_interactor, screen_perception
 
 
 class InputBoxRequests(unittest.TestCase):
+    def test_named_drafts_preserve_raw_payload(self):
+        for command, app in [
+            ("Santra, ChatGPT, type ‘Alpha and Beta!’", "chatgpt"),
+            ("type ‘Alpha and Beta!’ into my open ChatGPT tab", "chatgpt"),
+            ("open ChatGPT in Chrome and type ‘Alpha and Beta!’", "chrome chatgpt"),
+            ("open Antigravity and type ‘Alpha and Beta!’ in the right-side chat box", "antigravity"),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(parse_request(command), (app, "Alpha and Beta!"))
+
+    def test_different_conversation_cannot_consume_send_approval(self):
+        import time
+        drafts = InputBoxDrafts()
+        field = MagicMock()
+        field.GetRuntimeId.return_value = [1, 2]
+        field.CurrentHasKeyboardFocus = True
+        drafts.pending = 7, (1, 2), "draft", (7, (9,), "/c/old"), time.monotonic(), "chatgpt"
+        with patch.object(drafts, "_field", return_value=(7, field)), \
+             patch.object(drafts, "_identity", return_value=(7, (9,), "/c/new")), \
+             patch("win32gui.GetForegroundWindow", return_value=7), patch("pyautogui.press") as press:
+            self.assertIn("unsent", drafts.handle("Yes, send it"))
+            self.assertIsNone(drafts.handle("Yes, send it"))
+            press.assert_not_called()
+
+    def test_open_chatgpt_verifies_the_foreground_after_launch(self):
+        from core.workspace_interaction.chrome_accessibility import open_verified_chatgpt
+        manager = MagicMock()
+        manager.detect_chrome_windows.side_effect = [[], [{"hwnd": 17}]]
+        manager.app_mgr.open_chatgpt_in_chrome.return_value = {"success": True}
+        with patch("win32gui.GetForegroundWindow", return_value=17), \
+             patch("core.workspace_interaction.chrome_accessibility.ChromeWindow") as window:
+            window.return_value.identity.return_value = (17, (4,), "https://chatgpt.com/")
+            self.assertTrue(open_verified_chatgpt(manager)["success"])
+            manager.app_mgr.open_chatgpt_in_chrome.assert_called_once()
+            window.return_value.identity.assert_called_once()
+
+    def test_clarification_accepts_visible_title_or_ordinal(self):
+        drafts = InputBoxDrafts()
+        choices = [("First project", 123), ("Second project", 456)]
+        for answer in ("Second project", "the second"):
+            drafts.remember_choices(choices, lambda hwnd: hwnd)
+            self.assertEqual(drafts.handle(answer), 456)
+
     def test_preserves_dictation_before_command_splitting(self):
         for phrase, app in [
             ("open chrome and type", "chrome"),

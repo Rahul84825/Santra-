@@ -551,6 +551,16 @@ class CommandExecutor:
                 message = res.get("message", "")
                 outcome = CommandOutcome.SUCCESS
 
+            elif intent in ("desktop.list_windows", "desktop.switch_window"):
+                from core.workspace_interaction import application_manager
+                windows = intent_node.get("windows")
+                if intent == "desktop.list_windows":
+                    res = application_manager.describe_windows(windows, intent_node.get("foreground_hwnd"))
+                else:
+                    res = application_manager.switch_visible_window(target, windows=windows)
+                success, message = res["success"], res["message"]
+                outcome = CommandOutcome.SUCCESS if success else CommandOutcome.EXECUTION_FAILED
+
             elif intent in ["application.refresh", "refresh_apps"]:
                 res = app_control.refresh_apps()
                 success = True
@@ -576,6 +586,10 @@ class CommandExecutor:
                     targets_summary = ", ".join([t.name for t in ctx.available_targets[:3]]) or "No text fields identified"
                     message = f"Active window: '{ctx.window_title}' ({ctx.foreground_app}). Available targets: {targets_summary}."
                     outcome = CommandOutcome.SUCCESS
+                    if intent_node.get("foreground_hwnd") and ctx.window_hwnd != intent_node["foreground_hwnd"]:
+                        success = False
+                        message = "The foreground window changed before I could inspect its controls."
+                        outcome = CommandOutcome.EXECUTION_FAILED
 
                 elif intent in ["desktop.send_message", "desktop_interaction.send_message"]:
                     send_res = text_entry_service.execute_send_message(confirm=confirm)
@@ -1529,6 +1543,9 @@ class CommandExecutor:
             "spoken": True,
             "pending_confirmation": False
         }
+
+        if intent in {"desktop.switch_window", "browser.open_chatgpt"} and 'res' in locals() and res.get("choices"):
+            result["choices"] = res["choices"]
 
         # 4. Record Action in History and Observability Tracking
         self._record_history(intent_node, result)

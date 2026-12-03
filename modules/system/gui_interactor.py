@@ -51,27 +51,32 @@ def focus_window_by_hwnd(hwnd: int) -> bool:
         return False
     try:
         if WIN32_AVAILABLE and win32gui is not None:
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            if win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(hwnd)
             time.sleep(0.08)
-            return True
+            if win32gui.GetForegroundWindow() == hwnd:
+                return True
     except Exception:
         pass
 
     try:
         import ctypes
         user32 = ctypes.windll.user32
-        cur_thread = user32.GetCurrentThreadId()
+        cur_thread = ctypes.windll.kernel32.GetCurrentThreadId()
         fg_hwnd = user32.GetForegroundWindow()
         fg_thread = user32.GetWindowThreadProcessId(fg_hwnd, None)
         if cur_thread != fg_thread:
             user32.AttachThreadInput(cur_thread, fg_thread, True)
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        user32.SetForegroundWindow(hwnd)
-        if cur_thread != fg_thread:
-            user32.AttachThreadInput(cur_thread, fg_thread, False)
+        try:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if cur_thread != fg_thread:
+                user32.AttachThreadInput(cur_thread, fg_thread, False)
         time.sleep(0.08)
-        return True
+        return user32.GetForegroundWindow() == hwnd
     except Exception as e:
         logger.debug(f"[GUI_INTERACTOR] focus_window_by_hwnd notice: {e}")
         return False
@@ -140,6 +145,16 @@ def type_into_input_box(
     bbox = None
     target_hwnd = None
 
+    if auto_locate and runtime is not None and os.name == "nt":
+        from core.input_box_drafts import InputBoxDrafts
+        drafts = getattr(runtime, "_input_box_drafts", None)
+        if drafts is None:
+            runtime._input_box_drafts = drafts = InputBoxDrafts()
+        message = drafts.handle("type into the input box " + text)
+        verified = drafts.pending is not None
+        return {"success": verified, "requires_confirmation": verified, "text": text,
+                "input_box_found": verified, "message": message}
+
     # Normalize spoken programming syntax and acoustic punctuation
     try:
         from core.command_normalizer import CommandNormalizer
@@ -190,17 +205,6 @@ def type_into_input_box(
             time.sleep(0.2)  # Small delay (200ms) for Windows focus to settle
         elif eff_win:
             time.sleep(0.1)
-
-        if auto_locate and runtime is not None and "chatgpt" in window_title.lower() and os.name == "nt":
-            from core.input_box_drafts import InputBoxDrafts
-            drafts = InputBoxDrafts()
-            runtime._input_box_drafts = drafts
-            message = drafts.handle("chatgpt type " + text)
-            verified = drafts.pending is not None
-            if verified:
-                hud_hidden = False  # Keep the verified composer focused for the approval turn.
-            return {"success": verified, "requires_confirmation": verified, "target_window": window_title,
-                    "target_hwnd": target_hwnd, "text": text, "input_box_found": verified, "message": message}
 
         if auto_locate:
             try:

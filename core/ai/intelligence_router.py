@@ -126,6 +126,14 @@ class IntelligenceRouter:
         from core.explicit_commands import explicit_command
         node = explicit_command(raw_text)
         if node:
+            if node["intent"] in {"desktop.list_windows", "desktop.switch_window", "desktop.get_context"}:
+                import sys
+                if sys.platform == "win32":
+                    import win32gui
+                    from core.workspace_interaction import application_manager
+                    node["foreground_hwnd"] = win32gui.GetForegroundWindow()
+                    if node["intent"] != "desktop.get_context":
+                        node["windows"] = application_manager.get_application_windows(node.get("target", ""))
             return StructuredRequest(raw_text=raw_text, normalized_text=normalized, mode=MODE_FAST_LOCAL,
                                      layer=LAYER_1, intent=node["intent"].upper(), action=node["action"],
                                      target=node.get("target", ""), entities=node)

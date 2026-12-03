@@ -242,6 +242,8 @@ class JarvisRuntime:
         self._executed_utterance_ids = set()
         self._executed_utterances_order = []
         self._utterance_exec_lock = threading.Lock()
+        from core.input_box_drafts import InputBoxDrafts
+        self._input_box_drafts = InputBoxDrafts()
         self._sleep_cancel_event = threading.Event()
         self._cancelled_utterance_ids = set()
         self._cancelled_lock = threading.Lock()
@@ -757,7 +759,8 @@ class JarvisRuntime:
         try:
             t0_whisper = time.time()
             text = self.transcriber.transcribe(wav_path)
-            if evolution_collector and text:
+            from core.input_box_drafts import parse_request
+            if evolution_collector and text and not parse_request(text):
                 try:
                     text = evolution_collector.apply_known_aliases(text)
                 except Exception as ae:
@@ -1235,7 +1238,8 @@ class JarvisRuntime:
 
         self._active_utterance_id = utterance_id
 
-        if evolution_collector and text:
+        from core.input_box_drafts import parse_request
+        if evolution_collector and text and not parse_request(text):
             try:
                 text = evolution_collector.apply_known_aliases(text)
             except Exception as ae:
@@ -1289,6 +1293,26 @@ class JarvisRuntime:
                 self._active_utterance_id = None
             return
 
+        if os.name == "nt":
+            from core.input_box_drafts import InputBoxDrafts
+            drafts = getattr(self, "_input_box_drafts", None)
+            if (drafts and (drafts.pending or drafts.choice)) or parse_request(text):
+                if drafts is None:
+                    self._input_box_drafts = drafts = InputBoxDrafts()
+                try:
+                    message = drafts.handle(text)
+                except Exception as error:
+                    logger.exception("Input box draft failed")
+                    drafts.pending = None
+                    message = f"Windows could not verify the input box: {error}."
+                if message:
+                    self.response_manager.conversation(message, speak=True)
+                    self._update_speech_text(message)
+                    self._update_status("STANDBY", utterance_id)
+                    if self._active_utterance_id == utterance_id:
+                        self._active_utterance_id = None
+                    return
+
         # -------------------------------------------------------------
         # 0A. Universal Voice Typing Interception
         # -------------------------------------------------------------
@@ -1332,26 +1356,6 @@ class JarvisRuntime:
             logger.info(f"[UTTERANCE {utterance_id}][DEDUP] Suppressing duplicate rapid request execution: '{normalized}'")
             self._update_status("STANDBY", utterance_id)
             return
-
-        if os.name == "nt":
-            from core.input_box_drafts import InputBoxDrafts, parse_request
-            drafts = getattr(self, "_input_box_drafts", None)
-            if (drafts and drafts.pending) or parse_request(text):
-                if drafts is None:
-                    self._input_box_drafts = drafts = InputBoxDrafts()
-                try:
-                    message = drafts.handle(text)
-                except Exception:
-                    logger.exception("Input box draft failed")
-                    drafts.pending = None
-                    message = "I could not verify the input box. Please click it and repeat the draft."
-                if message:
-                    self.response_manager.conversation(message, speak=True)
-                    self._update_speech_text(message)
-                    self._update_status("STANDBY", utterance_id)
-                    if self._active_utterance_id == utterance_id:
-                        self._active_utterance_id = None
-                    return
 
         # 3. Multi-command clause splitting & Agentic multi-step planning
         chained_commands = self.normalizer.split_chained_commands(text)
@@ -1878,6 +1882,7 @@ class JarvisRuntime:
                     resp_text = capability_service.get_scoped_commands(scope)
                 else:
                     resp_text = capability_service.get_help_overview()
+                self._update_speech_text(resp_text)
                 res = self.response_manager.conversation(resp_text, speak=speak)
             elif intent_lower == "repeat_response":
                 res = self.response_manager.repeat_last_response(speak=speak)
@@ -1896,7 +1901,7 @@ class JarvisRuntime:
             "open_app", "application.launch", "close_app", "minimize_app", "maximize_app", "window_control", "file_access",
             "screenshot", "system_control", "status_request", "system_action",
             "open_browser", "open_website", "history_query", "terminal_execute", "write_to_notepad", "verify_page_loaded", "system_telemetry",
-            "open_new_chrome_tab", "open_new_chrome_window",
+            "open_new_chrome_tab", "open_new_chrome_window", "browser.open_chatgpt",
             "project_control", "filesystem_control", "web_search",
             "time_query", "date_query", "math_calculation", "media_control", "spotify_control",
             "test_speech", "test_microphone",
@@ -2503,6 +2508,13 @@ class JarvisRuntime:
         self._update_status("EXECUTING", uid)
         logger.info(f"[COMMAND_EXEC_START] uid={uid}, intent='{intent}', action='{action}'")
         result = self.executor.execute(intent_node, confirm=confirm)
+        if result.get("choices"):
+            from core.workspace_interaction import application_manager, browser_interaction_manager
+            def resume(selection):
+                if intent == "browser.open_chatgpt":
+                    return browser_interaction_manager.open_or_focus_chatgpt(selection)["message"]
+                return application_manager.switch_visible_window(intent_node["target"], selection)["message"]
+            self._input_box_drafts.remember_choices(result["choices"], resume)
         t_tool_end = time.time()
         logger.info(f"[COMMAND_EXEC_COMPLETE] uid={uid}, action='{action}', success={result.get('success', False)}, msg='{result.get('message', '')}'")
 
@@ -2585,6 +2597,8 @@ class JarvisRuntime:
             self.response_manager.success(message, spoken_text=spoken, speak=speak)
         else:
             spoken = self.response_registry.get_failure_response(intent_node, outcome, message)
+            if intent in {"browser.open_chatgpt", "desktop.switch_window", "desktop.list_windows"}:
+                spoken = message
             self.response_manager.failure(message, spoken_text=spoken, speak=speak)
 
         # Phase 2 & 3: Verification Engine & Experience Persistence

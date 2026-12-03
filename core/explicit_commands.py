@@ -3,9 +3,14 @@ import re
 
 # Each named capture is passed unchanged to the existing execution handler.
 _COMMANDS = (
+    (r"what (?:are|is) (?:your|ur) capabilities|what can you do", "help", "show_help"),
+    (r"open (?:my open )?chat\s*gpt(?: tab)? (?:in|on) (?:a |the )?chrome(?: tab| window)?", "browser.open_chatgpt", "open"),
+    (r"search for (?P<query>.+?) in (?P<browser>chrome)", "web_search", "search"),
+    (r"what (?:apps|applications|windows) are open", "desktop.list_windows", "list"),
+    (r"switch to (?:the )?(?P<target>antigravity|chrome)(?: window)?", "desktop.switch_window", "switch"),
     (r"(?P<action>start|stop|pause|resume) voice typing", "typing.{action}", None),
     (r"open (?:chrome|browser) for page inspection", "open_browser", "inspect_browser"),
-    (r"what is my active window", "desktop.get_context", None),
+    (r"what is (?:my active window|this app)", "desktop.get_context", None),
     (r"find (?:the )?file (?!in project\b)(?P<query>.+)", "file_management.search", "search_files"),
     (r"open (?:the )?file (?P<target>.+)", "file_access", "open_file"),
     (r"write (?P<text>.+?) (?:in|into|to) notepad[.!?]?", "write_to_notepad", "write_to_notepad"),
@@ -45,7 +50,7 @@ _COMMANDS = (
 
 
 def explicit_command(text):
-    phrase = text.strip()
+    phrase = re.sub(r"^(?:hey\s+)?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I)
     for pattern, name, action in _COMMANDS:
         match = re.fullmatch(pattern, phrase, re.IGNORECASE)
         if not match:
