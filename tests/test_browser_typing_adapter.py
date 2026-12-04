@@ -6,6 +6,7 @@ from core.interaction.message_workflow import MessageWorkflowManager, MessageWor
 class TestBrowserTypingAdapter(unittest.TestCase):
     def setUp(self):
         self.workflow_mgr = MessageWorkflowManager()
+        self.enterContext(patch.object(self.workflow_mgr, "_verified_field", return_value=(11, (1,), "chat")))
         self.mock_cdp = MagicMock()
         self.mock_cdp.is_available.return_value = False
         self.adapter = BrowserTypingAdapter(cdp_client=self.mock_cdp, workflow_mgr=self.workflow_mgr)

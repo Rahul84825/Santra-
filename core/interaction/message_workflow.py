@@ -7,6 +7,7 @@ import time
 import uuid
 import hashlib
 import logging
+import os
 from enum import Enum
 from dataclasses import dataclass, field
 from typing import Optional, Dict, Any, List
@@ -48,6 +49,7 @@ class PendingApproval:
     state: MessageWorkflowState = MessageWorkflowState.AWAITING_SEND_APPROVAL
     submitted: bool = False
     verification: str = "unverified"
+    field_binding: Optional[tuple] = None
     SENDING = "sending"
     SENT = "sent"
     PAUSED = "paused"
@@ -91,6 +93,30 @@ class MessageWorkflowManager:
         self.active_approvals: Dict[str, PendingApproval] = {}
         self.latest_draft_id: Optional[str] = None
 
+    @staticmethod
+    def _verified_field(content, expected_hwnd):
+        """Read the active Windows field and return its identity on an exact match."""
+        from core.input_box_drafts import InputBoxDrafts
+        import comtypes
+        import win32gui
+        comtypes.CoInitialize()
+        try:
+            target = InputBoxDrafts._field("")
+            if not target:
+                return None
+            hwnd, field = target
+            if expected_hwnd and hwnd != expected_hwnd:
+                return None
+            identity = InputBoxDrafts._identity(hwnd, field)
+            if (InputBoxDrafts._value(field) == content and field.CurrentHasKeyboardFocus
+                    and hwnd == win32gui.GetForegroundWindow()):
+                return hwnd, tuple(field.GetRuntimeId()), identity
+        except Exception:
+            logger.debug("Unable to read the focused draft field", exc_info=True)
+        finally:
+            comtypes.CoUninitialize()
+        return None
+
     def create_draft(
         self,
         target_app: str,
@@ -118,6 +144,10 @@ class MessageWorkflowManager:
         self.target_app = target_app.lower()
         self.created_at = approval.created_at
         self.state = MessageWorkflowState.AWAITING_SEND_APPROVAL
+        if os.name == "nt":
+            approval.field_binding = self._verified_field(content, target_hwnd)
+            if not approval.field_binding:
+                self.state = approval.state = MessageWorkflowState.ERROR
         return approval
 
     def get_draft(self, draft_id: Optional[str] = None) -> Optional[PendingApproval]:
@@ -178,9 +208,12 @@ class MessageWorkflowManager:
         approval = self.create_draft(
             target_app=self.target_app,
             content=clean_text,
+            target_hwnd=ctx.window_hwnd,
             context={"destination": destination, "window_title": self.target_window}
         )
 
+        if approval.state == MessageWorkflowState.ERROR:
+            return {"success": False, "message": "I could not verify the exact message in the intended field. I left it unsent."}
         # 3. Transition to AWAITING_SEND_APPROVAL
         self.state = MessageWorkflowState.AWAITING_SEND_APPROVAL
         self.target_control = insert_res.get("target", "message field")
@@ -360,7 +393,11 @@ class MessageWorkflowManager:
 
         try:
             import pyautogui
-            time.sleep(0.05)
+            if os.name == "nt" and (not draft or not draft.field_binding or
+                    self._verified_field(draft.content, draft.target_hwnd) != draft.field_binding):
+                self.state = MessageWorkflowState.ERROR
+                return {"success": False, "sent": False, "reason": "draft_field_changed",
+                        "message": "I could not verify the same conversation, field and draft. I left it unsent."}
 
             # Application-Specific Send Logic
             if any(k in app_low for k in ["email", "gmail", "outlook", "thunderbird"]):

@@ -20,7 +20,9 @@ class TestBrowserAutomationReliability(unittest.TestCase):
 
     def test_inspect_page_cdp_offline_returns_actionable_guidance(self):
         """Verifies that inspect_page reports truthful failure with launch guidance when CDP is offline."""
-        with patch.object(self.bm.cdp, "is_available", return_value=False):
+        diagnostics = {"cdp_available": False, "chrome_running": True, "port_conflict": False,
+                       "status": "offline", "guidance": "Page inspection is unavailable."}
+        with patch.object(self.bm.cdp, "get_endpoint_diagnostics", return_value=diagnostics):
             res = self.bm.inspect_page()
             self.assertFalse(res["success"])
             self.assertFalse(res["cdp_available"])

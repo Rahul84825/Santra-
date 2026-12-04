@@ -10,6 +10,9 @@ class InputBoxRequests(unittest.TestCase):
         from core.explicit_commands import explicit_command
         for phrase, intent, verb in [
             ("Split Chrome and Antigravity side-by-side.", "desktop.split", None),
+            ("Split Chrome and Integrity, side-by-side.", "desktop.split", None),
+            ("Split Chrome, and Antigravity, side by side.", "desktop.split", None),
+            ("Split in sideby side.", "desktop.split", None),
             ("Slide Chrome on the left side.", "desktop.position", None),
             ("Santra, Clues, ChatBox, in Antigravity.", "desktop.agent_panel", "hide"),
             ("Open Antigravity Chatboard.", "desktop.agent_panel", "show"),
@@ -18,6 +21,14 @@ class InputBoxRequests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 node = explicit_command(phrase)
                 self.assertEqual((node["intent"], node.get("verb")), (intent, verb))
+
+    def test_transcribed_draft_followups(self):
+        from core.input_box_drafts import draft_action
+        self.assertEqual(draft_action("Send that."), ("send", ()))
+        self.assertEqual(draft_action("Delete that message. Delete."), ("clear", ()))
+        self.assertEqual(draft_action("Delete Raul Chaudhary message."), ("clear_named", ("raul chaudhary",)))
+        self.assertIsNone(draft_action("Delete file named message"))
+        self.assertEqual(parse_request("Type into the chatbox."), ("", ""))
 
     def test_no_keeps_explicit_reference_but_external_edits_invalidate_it(self):
         import time

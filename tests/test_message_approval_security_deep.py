@@ -10,6 +10,7 @@ from core.interaction.message_workflow import (
 class TestMessageApprovalSecurityDeep(unittest.TestCase):
     def setUp(self):
         self.mgr = MessageWorkflowManager()
+        self.enterContext(patch.object(self.mgr, "_verified_field", return_value=(7, (1,), "chat")))
 
     def test_draft_creation_and_hash_binding(self):
         draft = self.mgr.create_draft("TestApp", "Hello, this is a secret draft.", target_hwnd=12345)
@@ -59,7 +60,9 @@ class TestMessageApprovalSecurityDeep(unittest.TestCase):
     def test_duplicate_send_prevention(self):
         draft = self.mgr.create_draft("TestApp", "Send once only.")
         with patch("pyautogui.press") as mock_press, \
+             patch.object(self.mgr.context_service, "get_current_context") as context, \
              patch("ctypes.windll.user32.GetForegroundWindow", return_value=0):
+            context.return_value.foreground_app = "TestApp"
             res1 = self.mgr.process_approval_response("yes send it", confidence=0.95, draft_id=draft.draft_id)
             self.assertTrue(res1["sent"])
             self.assertEqual(self.mgr.state, MessageWorkflowState.SENT)

@@ -1412,6 +1412,18 @@ class IntentEngine:
         # -------------------------------------------------------------
         # 18. OPEN FOLDER & FILE INTENTS
         # -------------------------------------------------------------
+        # Application Installation folder reveal
+        dir_m = re.match(r"^(?:open|show|view|reveal|where\s+is)\s+(?:the\s+)?(?:installation\s+folder\s+of|installation\s+directory\s+of|install\s+folder\s+of|install\s+dir\s+of)\s+(.+)$", clean, re.IGNORECASE)
+        if not dir_m:
+            dir_m = re.match(r"^(?:open|show|view|reveal)?\s*(?:the\s+)?(.+?)(?:[\'s\s]+|\s+)(?:installation\s+folder|installation\s+directory|install\s+folder|install\s+dir)$", clean, re.IGNORECASE)
+        if not dir_m:
+            dir_m = re.match(r"^where\s+is\s+(.+?)\s+installed$", clean, re.IGNORECASE)
+        if dir_m:
+            raw_app = dir_m.group(1).strip()
+            raw_app = re.sub(r"^(?:the\s+|my\s+)", "", raw_app).strip()
+            resolved_app = self.resolve_app_name(raw_app)
+            return {"intent": "application.install_dir", "action": "open_install_dir", "target": resolved_app, "confidence": 0.98, "query": clean, "raw_text": effective_raw}
+
         named_folder_m = re.match(r"^(?:open|show|explore|view)\s+(?:my\s+|the\s+)?(.+?)\s+folder$", clean, re.IGNORECASE)
         if named_folder_m:
             f_target = named_folder_m.group(1).strip()
@@ -1655,18 +1667,6 @@ class IntentEngine:
             raw_app = re.sub(r"^(?:the\s+|my\s+)", "", raw_app).strip()
             resolved_app = self.resolve_app_name(raw_app)
             return {"intent": "application.properties", "action": "open_properties", "target": resolved_app, "confidence": 0.98, "query": clean, "raw_text": effective_raw}
-
-        # Application Installation folder reveal
-        dir_m = re.match(r"^(?:open|show|view|reveal|where\s+is)\s+(?:the\s+)?(?:installation\s+folder\s+of|installation\s+directory\s+of|install\s+folder\s+of|install\s+dir\s+of)\s+(.+)$", clean, re.IGNORECASE)
-        if not dir_m:
-            dir_m = re.match(r"^(?:open|show|view|reveal)?\s*(?:the\s+)?(.+?)(?:[\'s\s]+|\s+)(?:installation\s+folder|installation\s+directory|install\s+folder|install\s+dir)$", clean, re.IGNORECASE)
-        if not dir_m:
-            dir_m = re.match(r"^where\s+is\s+(.+?)\s+installed$", clean, re.IGNORECASE)
-        if dir_m:
-            raw_app = dir_m.group(1).strip()
-            raw_app = re.sub(r"^(?:the\s+|my\s+)", "", raw_app).strip()
-            resolved_app = self.resolve_app_name(raw_app)
-            return {"intent": "application.install_dir", "action": "open_install_dir", "target": resolved_app, "confidence": 0.98, "query": clean, "raw_text": effective_raw}
 
         # Application Settings
         set_m = re.match(r"^(?:open|show|view)?\s*(?:the\s+)?(?:settings\s+for|settings\s+of)\s+(.+)$", clean, re.IGNORECASE)

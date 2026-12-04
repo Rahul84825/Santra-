@@ -325,9 +325,15 @@ class TestNemotronIntelligentCaching(unittest.TestCase):
 
         mock_provider.generate_response.side_effect = mock_generate
         pm._providers["nvidia"] = mock_provider
+        mock_provider.model = "cache-test-model"
+        # This integration test exercises caching with one eligible fake provider.
+        # Neither the selected account nor its persistent cache belongs to the fixture.
+        self.enterContext(patch.object(pm.settings, "get_eligible_providers",
+                                       return_value=[pm.settings.get_provider_config("nvidia")]))
+        self.enterContext(patch("core.ai.caching.nemotron_cache", self.cache_mgr))
 
         from config import config
-        config.ai_provider = "nvidia"
+        self.enterContext(patch.object(config, "ai_provider", "nvidia"))
 
         query = f"Explain polymorphism in C++ test_{int(time.time() * 1000)}"
         messages = [{"role": "user", "content": query}]

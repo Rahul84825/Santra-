@@ -13,6 +13,8 @@ _COMMAND = re.compile(
 
 def parse_request(text):
     text = re.sub(r"^(?:hey\s+)?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I)
+    if re.fullmatch(r"type (?:in|into) (?:the |this )?(?:input box|chat\s?box|text field)[.,!?]?", text, re.I):
+        return "", ""
     named = re.fullmatch(r"open ([\w .-]+?) and (?:write|type) (.+?) into its focused field[.!?]?", text, re.I | re.S)
     if named:
         return "field in " + named[1].lower().strip(), unquote(named[2])
@@ -74,12 +76,17 @@ def unquote(body):
 def draft_action(text):
     phrase = re.sub(r"^(?:(?:hey )?(?:santra|jarvis)[, :]+)?(?:please )?", "", text.strip(), flags=re.I)
     clean = phrase.lower().rstrip(" .!?")
+    if clean.startswith("delete "):
+        clean = re.sub(r"[.!?, ]+delete$", "", clean)
     if re.fullmatch(r"send (?:the |this |that )?(?:message|draft) in (?:the |this )?chat ?box", clean):
         return "current", ()
-    if re.fullmatch(r"(?:send|sedn|submit) (?:(?:this|that|the|my|last) (?:chat )?(?:message|msg|draft)|it)", clean):
+    if re.fullmatch(r"(?:send|sedn|submit) (?:(?:this|that|the|my|last) (?:chat )?(?:message|msg|draft)|it|that|this)", clean):
         return "send", ()
-    if re.fullmatch(r"(?:clear|delete|erase|remove) (?:it|(?:the |that |this |my )?(?:message|draft|chat ?box|input box|text in the (?:chat|input) ?box))", clean):
+    if re.fullmatch(r"(?:clear|delete|erase|remove) (?:it|(?:the |that |this |my )?(?:message|msg|draft|chat ?box|input box|text in the (?:chat|input) ?box))", clean):
         return "clear", ()
+    named = re.fullmatch(r"(?:delete|erase|remove|clear) (?!file\b|folder\b|directory\b)(.+?) (?:message|msg|draft)", clean)
+    if named:
+        return "clear_named", (unquote(named[1]),)
     match = re.fullmatch(r"(?:edit|change|rewrite|replace) (?:it|(?:this |that |the |my )?(?:message|draft)) (?:to say|to|with|as) (.+)", phrase, re.I | re.S)
     if match:
         return "edit", (unquote(match[1]),)
@@ -298,10 +305,9 @@ class InputBoxDrafts:
     def _manage_draft(self, action, args):
         import win32gui
         import pyautogui
-        import pyperclip
         if action == "fragment":
             return "I heard part of a command. Say type into the input box, followed by your text."
-        if action == "current" or (action in {"clear", "edit", "replace"} and not (self.pending or self.remembered)):
+        if action == "current" or (action in {"clear", "clear_named", "edit", "replace", "send"} and not (self.pending or self.remembered)):
             target = self._field("")
             self.pending = self.remembered = None
             if target:
@@ -310,10 +316,12 @@ class InputBoxDrafts:
                 value = self._value(field)
                 if value and value.strip() and any(word in label for word in ("message", "chat", "prompt", "ask anything")):
                     self.pending = hwnd, tuple(field.GetRuntimeId()), value, self._identity(hwnd, field), time.monotonic(), ""
-                    if action == "current":
+                    if action in {"current", "send"}:
                         return "I found the text in the focused chat box. Should I send it?"
             if not self.pending:
-                return "Focus the chat composer containing your message and repeat the command."
+                self.remember_choices([("Antigravity", "antigravity"), ("ChatGPT", "chatgpt")],
+                                      lambda app: self._read_chat(app, action, args))
+                return "Which chat contains the draft: Antigravity or ChatGPT?"
 
         draft = self.pending or self.remembered
         if not draft:
@@ -333,9 +341,17 @@ class InputBoxDrafts:
                     and tuple(field.GetRuntimeId()) == element_id and self._identity(hwnd, field) == identity)
         if not field or not active() or self._value(field) != value:
             return "The draft or its target changed. I left it unsent."
+        if action == "clear_named" and value.strip(" .!?").casefold() != args[0].strip(" .!?").casefold():
+            self.remembered = draft
+            return "That name does not match the text in this draft. Say delete this draft to clear it."
         if action in {"send", "approve"}:
             pyautogui.press("enter")
-            return "I pressed Enter in the verified input box."
+            deadline = time.monotonic() + 2
+            while active() and time.monotonic() < deadline:
+                if self._value(field) in ("", "\n"):
+                    return "I pressed Enter once and verified that the composer cleared."
+                time.sleep(.06)
+            return "I pressed Enter once. I could not verify that the composer cleared."
         replacement = args[0] if action == "edit" else ""
         if action == "replace":
             old, new = args
@@ -343,32 +359,107 @@ class InputBoxDrafts:
                 self.remembered = draft
                 return "I could not identify one exact occurrence in the draft. The message is unchanged."
             replacement = value.replace(old, new, 1)
-        clipboard = pyperclip.paste() if replacement else None
+        self.remembered = draft
+        if not active():
+            return "The draft lost focus before replacement."
+        import win32process
+        import psutil
+        if psutil.Process(win32process.GetWindowThreadProcessId(hwnd)[1]).name().lower() == "chrome.exe":
+            import comtypes.client
+            api = comtypes.client.GetModule("UIAutomationCore.dll")
+            try:
+                writable = field.GetCurrentPattern(api.UIA_ValuePatternId).QueryInterface(api.IUIAutomationValuePattern)
+            except Exception:
+                writable = None
+        else:
+            writable = None
+        if writable and not writable.CurrentIsReadOnly:
+            if not active() or self._value(field) != value:
+                return "The chat field changed before editing."
+            writable.SetValue(replacement)
+        else:
+            failure = self._replace_selected_draft(field, value, replacement, active)
+            if failure:
+                return failure
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and win32gui.GetForegroundWindow() == hwnd:
+            # Web editors can replace their UIA node while processing an edit.
+            target = self._field(app, right_side=app == "antigravity")
+            if not target or target[0] != hwnd:
+                time.sleep(.06)
+                continue
+            field = target[1]
+            if not field.CurrentHasKeyboardFocus or self._identity(hwnd, field) != identity:
+                break
+            current = self._value(field)
+            if current == replacement or (not replacement and current == "\n"):
+                self.remembered = None
+                if not replacement:
+                    return "I cleared the chat draft."
+                self.pending = hwnd, tuple(field.GetRuntimeId()), replacement, identity, time.monotonic(), app
+                return "I verified the edited draft. Should I send it?"
+            time.sleep(.06)
+        return "I could not verify the edit. I left the message unsent."
+
+    def _replace_selected_draft(self, field, value, replacement, active):
+        import pyautogui
+        import pyperclip
+        clipboard = pyperclip.paste()
+        owned = None
         try:
-            if replacement:
-                pyperclip.copy(replacement)
             if not active() or self._value(field) != value:
                 return "The chat field changed before editing."
             pyautogui.hotkey("ctrl", "a")
             if not active() or self._value(field) != value:
                 return "The chat field changed before editing."
+            import win32clipboard
+            sequence = win32clipboard.GetClipboardSequenceNumber()
+            pyautogui.hotkey("ctrl", "c")
+            deadline = time.monotonic() + 1
+            while win32clipboard.GetClipboardSequenceNumber() == sequence and time.monotonic() < deadline:
+                time.sleep(.03)
+            if win32clipboard.GetClipboardSequenceNumber() == sequence or not active():
+                return "I could not verify the selected draft. The text is unchanged."
+            owned = pyperclip.paste()
+            if owned.replace("\r\n", "\n") != value.replace("\r\n", "\n"):
+                return "The selection did not match the entire draft. The text is unchanged."
+            if not active() or self._value(field) != value:
+                return "The chat field changed before editing."
             if replacement:
+                pyperclip.copy(replacement)
+                owned = replacement
+                if not active():
+                    return "The draft lost focus before replacement."
                 pyautogui.hotkey("ctrl", "v")
             else:
                 pyautogui.press("backspace")
-            deadline = time.monotonic() + 2
-            while active() and time.monotonic() < deadline:
-                current = self._value(field)
-                if current == replacement or (not replacement and current == "\n"):
-                    if not replacement:
-                        return "I cleared the chat draft."
-                    self.pending = hwnd, element_id, replacement, identity, time.monotonic(), app
-                    return "I verified the edited draft. Should I send it?"
-                time.sleep(.06)
         finally:
-            if replacement and pyperclip.paste() == replacement:
+            if owned is not None and pyperclip.paste() == owned:
                 pyperclip.copy(clipboard)
-        return "I could not verify the edit. I left the message unsent."
+
+    def _read_chat(self, app, action, args, choice=None):
+        from core.workspace_interaction import application_manager, browser_interaction_manager
+        result = (application_manager.switch_visible_window(app, choice) if app == "antigravity"
+                  else browser_interaction_manager.open_or_focus_chatgpt(choice))
+        if not result["success"]:
+            if result.get("choices"):
+                self.remember_choices(result["choices"], lambda selected: self._read_chat(app, action, args, selected))
+            return result["message"]
+        target = self._field(app, right_side=app == "antigravity")
+        if not target or target[0] != result["hwnd"]:
+            return "I could not identify the composer in that window."
+        hwnd, field = target
+        field.SetFocus()
+        value = self._value(field)
+        identity = self._identity(hwnd, field)
+        if result.get("identity") and result["identity"] != identity:
+            return "The selected conversation changed while I was reading the draft."
+        if not field.CurrentHasKeyboardFocus or not value or not value.strip():
+            return "I could not verify a nonempty, focused composer in that chat."
+        self.pending = hwnd, tuple(field.GetRuntimeId()), value, identity, time.monotonic(), app
+        if action in {"current", "send"}:
+            return f"I found this draft: {value[:100]}. Should I send it?"
+        return self._manage_draft(action, args)
 
     def _insert(self, app, body, text, choice=None):
         import win32gui
@@ -465,7 +556,8 @@ class InputBoxDrafts:
             pass
 
         # Chromium web contenteditable boxes often require a real click inside bounds to focus caret
-        if hwnd == win32gui.GetForegroundWindow() and not getattr(field, "CurrentHasKeyboardFocus", False):
+        antigravity_composer = "antigravity" in win32gui.GetWindowText(hwnd).lower() and field.CurrentName == "Message input"
+        if hwnd == win32gui.GetForegroundWindow() and (antigravity_composer or not getattr(field, "CurrentHasKeyboardFocus", False)):
             try:
                 b = field.CurrentBoundingRectangle
                 if b.right > b.left and b.bottom > b.top:
@@ -509,7 +601,7 @@ class InputBoxDrafts:
             self.pending = hwnd, tuple(field.GetRuntimeId()), body, identity, time.monotonic(), app
             return "Your exact draft is already in the input box. Should I send it?"
         # Chromium exposes the placeholder paragraph in an empty contenteditable as one LF.
-        if not writing and before and not ("chatgpt" in app and before == "\n"):
+        if not writing and before not in ("", "\n"):
             return "The input box already contains a different draft. I left it in place."
         def still_focused():
             return (hwnd == win32gui.GetForegroundWindow() and field.CurrentHasKeyboardFocus
@@ -615,6 +707,13 @@ class InputBoxDrafts:
     def _value(field):
         import comtypes.client
         module = comtypes.client.GetModule("UIAutomationCore.dll")
+        # Antigravity's contenteditable exposes a stale ValuePattern after paste.
+        # Its TextPattern reads the current document, including a newly cleared draft.
+        if field.CurrentName == "Message input":
+            try:
+                return field.GetCurrentPattern(module.UIA_TextPatternId).QueryInterface(module.IUIAutomationTextPattern).DocumentRange.GetText(-1) or ""
+            except Exception:
+                return None
         try:
             return field.GetCurrentPattern(module.UIA_ValuePatternId).QueryInterface(module.IUIAutomationValuePattern).CurrentValue or ""
         except Exception:

@@ -1362,7 +1362,7 @@ class JarvisRuntime:
 
         # 3. Multi-command clause splitting & Agentic multi-step planning
         from core.explicit_commands import explicit_command, REASONING_PREFIX
-        layout = explicit_command(text) if " and " in text.lower() else None
+        layout = explicit_command(text) if re.search(r"\band\b", text, re.I) else None
         single_request = (layout and layout["intent"] == "desktop.split") or REASONING_PREFIX.fullmatch(text.strip())
         chained_commands = [text] if single_request else self.normalizer.split_chained_commands(text)
         if len(chained_commands) > 1:
@@ -1898,7 +1898,6 @@ class JarvisRuntime:
                     resp_text = capability_service.get_scoped_commands(scope)
                 else:
                     resp_text = capability_service.get_help_overview()
-                self._update_speech_text(resp_text)
                 res = self.response_manager.conversation(resp_text, speak=speak)
             elif intent_lower == "repeat_response":
                 res = self.response_manager.repeat_last_response(speak=speak)
@@ -1907,6 +1906,7 @@ class JarvisRuntime:
                 resp_text = self.response_manager.local_engine.format_intent_response({"intent": intent_lower, "raw": normalized_text})
                 res = self.response_manager.conversation(resp_text, speak=speak)
 
+            self._update_speech_text(resp_text)
             self._notify_pipeline_stage(raw_full_text, normalized_text, f"{intent_lower}:respond", "LOCAL EXECUTION", resp_text, "Speaking")
             total_ms = (time.time() - (t0_start or t0_proc)) * 1000
             logger.info(f"[PERFORMANCE][{uid}] capture={audio_dur_s:.2f}s whisper={whisper_ms:.0f}ms routing={routing_ms:.1f}ms exec=0ms total={total_ms:.0f}ms")

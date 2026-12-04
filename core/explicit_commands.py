@@ -13,7 +13,6 @@ _PANEL = re.compile(
 # Each named capture is passed unchanged to the existing execution handler.
 _COMMANDS = (
     (r"(?:snap|slide|move|put|place|change) (?:the )?(?P<target>chrome|antigravity)(?: window)? (?:on|to|in) (?:the )?(?P<side>left|right)(?:[- ]?(?:side|half))?(?: of (?:the |my )?screen)?", "desktop.position", "position"),
-    (r"(?:split|arrange) chrome and antigravity(?: side[- ]by[- ]side)?", "desktop.split", "split"),
     (r"(?:switch|change) to antigravity(?: and (?:make it )?half(?: screen)?)? and (?:slide|move|put|snap) (?:the )?chrome (?:on|to) (?:the )?left(?:[- ]?(?:side|half))?", "desktop.split", "split"),
     (r"(?:put|place|slide|snap|move) (?:the )?chrome (?:on |to )?(?:the )?left(?:[- ]?(?:side|half))? and (?:(?:put|place|slide|snap|move) )?(?:the )?antigravity (?:on |to )?(?:the )?right(?:[- ]?(?:side|half))?", "desktop.split", "split"),
     (r"what (?:are|is) (?:your|ur) capabilities|what can you do", "help", "show_help"),
@@ -65,6 +64,11 @@ _COMMANDS = (
 def explicit_command(text):
     phrase = re.sub(r"^(?:hey\s+)?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I)
     panel_phrase = re.sub(r"[,\s]+", " ", phrase.strip(" .!?")).strip()
+    if re.fullmatch(r"split (?:them |the windows )?(?:in )?side[- ]?by[- ]?side", panel_phrase, re.I):
+        return dict(intent="desktop.split", action="split", confirm_pair=True, confidence=1.0, raw_text=text)
+    # Limit the heard-as "integrity" alias to a two-window layout request.
+    if re.fullmatch(rf"(?:split|arrange) (?:the )?chrome and (?:the )?(?:{_IDE}|integrity)(?: (?:in )?side[- ]?by[- ]?side)?", panel_phrase, re.I):
+        return dict(intent="desktop.split", action="split", confidence=1.0, raw_text=text)
     panel = _PANEL.fullmatch(panel_phrase)
     if panel:
         verb = (panel["verb"] or "").lower()

@@ -11,6 +11,19 @@ class TestMessageWorkflowAskBeforeSend(unittest.TestCase):
 
     def setUp(self):
         self.workflow = MessageWorkflowManager()
+        self.field = self.enterContext(patch.object(self.workflow, "_verified_field", return_value=(7, (1,), "chat")))
+
+    def test_changed_field_blocks_send_even_in_same_window(self):
+        from os import name
+        if name != "nt":
+            self.skipTest("Windows composer binding")
+        self.workflow.create_draft("ChatGPT", "hello")
+        self.field.return_value = (7, (2,), "other chat")
+        with patch.object(self.workflow.context_service, "get_current_context") as ctx, patch("pyautogui.press") as press:
+            ctx.return_value.foreground_app = "ChatGPT"
+            result = self.workflow.process_approval_response("send it")
+        self.assertFalse(result["sent"])
+        press.assert_not_called()
 
     @patch("core.interaction.text_entry_service.text_entry_service.enter_text")
     @patch("core.interaction.desktop_context_service.desktop_context_service.get_current_context")
@@ -36,6 +49,7 @@ class TestMessageWorkflowAskBeforeSend(unittest.TestCase):
         mock_ctx = MagicMock()
         mock_ctx.foreground_app = "ChatGPT"
         mock_ctx.window_title = "ChatGPT"
+        mock_ctx.window_hwnd = 0
         mock_context.return_value = mock_ctx
         mock_enter.return_value = {"success": True, "target": "ChatGPT Prompt Box"}
 
@@ -57,6 +71,7 @@ class TestMessageWorkflowAskBeforeSend(unittest.TestCase):
         mock_ctx = MagicMock()
         mock_ctx.foreground_app = "Outlook"
         mock_ctx.window_title = "Inbox - Outlook"
+        mock_ctx.window_hwnd = 0
         mock_context.return_value = mock_ctx
         mock_enter.return_value = {"success": True, "target": "Email Body"}
 

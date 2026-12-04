@@ -163,7 +163,9 @@ class RegisteredFeatureExecution(unittest.TestCase):
         self.assertIsNone(manager.get_draft())
         self.assertFalse(manager.process_approval_response("approve sending the message")["sent"])
         entry.enter_text.return_value = {"success": True, "target": "Editor"}
-        self.assertTrue(manager.prepare_message(req.entities["text"])["requires_approval"])
+        from unittest.mock import patch
+        with patch.object(manager, "_verified_field", return_value=(7, (1,), "Editor")):
+            self.assertTrue(manager.prepare_message(req.entities["text"])["requires_approval"])
         self.assertFalse(entry.enter_text.call_args.kwargs["submit"])
 
     def test_browser_opens_only_the_requested_available_result(self):

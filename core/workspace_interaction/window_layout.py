@@ -19,9 +19,13 @@ def agent_panel(hwnd, visible):
             toggle.Toggle()
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
-            for control in window.controls(window.api.UIA_CheckBoxControlTypeId):
-                if control.CurrentName.startswith("Toggle Agent") and control.GetCurrentPropertyValue(window.api.UIA_ToggleToggleStatePropertyId) == int(visible):
-                    return {"success": True, "message": "Antigravity chat is open." if visible else "Antigravity chat is closed."}
+            try:
+                for control in window.controls(window.api.UIA_CheckBoxControlTypeId):
+                    if control.CurrentName.startswith("Toggle Agent") and control.GetCurrentPropertyValue(window.api.UIA_ToggleToggleStatePropertyId) == int(visible):
+                        return {"success": True, "message": "Antigravity chat is open." if visible else "Antigravity chat is closed."}
+            except comtypes.COMError:
+                # Opening the panel can replace the accessibility tree mid-read.
+                pass
             time.sleep(.05)
         return {"success": False, "message": "Antigravity did not change its Agent panel state."}
     finally:
@@ -30,6 +34,9 @@ def agent_panel(hwnd, visible):
 
 def run_layout(intent, node, chosen=None):
     import win32api, win32con, win32gui
+    if intent == "desktop.split" and node.get("confirm_pair") and not (chosen or {}).get("confirmed"):
+        return {"success": False, "message": "Split Chrome on the left and Antigravity on the right?",
+                "choices": [("yes", {"confirmed": True})]}
     verb = (chosen or {}).get("panel_verb", node.get("verb", "")).lower()
     if intent == "desktop.agent_panel" and verb == "ask":
         return {"success": False, "message": "Open or close the Antigravity chat box?",

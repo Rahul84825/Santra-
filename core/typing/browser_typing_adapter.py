@@ -336,6 +336,8 @@ class BrowserTypingAdapter:
             target_hwnd=browser_info.get("hwnd", 0),
             context={"tab_title": tab_info.get("title"), "url": tab_info.get("url"), "field": field_info}
         )
+        if approval.state == MessageWorkflowState.ERROR:
+            return {"success": False, "error": "I could not verify the draft in the focused browser composer."}
 
         return {
             "success": True,
