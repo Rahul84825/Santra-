@@ -71,6 +71,26 @@ def unquote(body):
     return body
 
 
+def draft_action(text):
+    phrase = re.sub(r"^(?:(?:hey )?(?:santra|jarvis)[, :]+)?(?:please )?", "", text.strip(), flags=re.I)
+    clean = phrase.lower().rstrip(" .!?")
+    if re.fullmatch(r"send (?:the |this |that )?(?:message|draft) in (?:the |this )?chat ?box", clean):
+        return "current", ()
+    if re.fullmatch(r"(?:send|sedn|submit) (?:(?:this|that|the|my|last) (?:chat )?(?:message|msg|draft)|it)", clean):
+        return "send", ()
+    if re.fullmatch(r"(?:clear|delete|erase|remove) (?:it|(?:the |that |this |my )?(?:message|draft|chat ?box|input box|text in the (?:chat|input) ?box))", clean):
+        return "clear", ()
+    match = re.fullmatch(r"(?:edit|change|rewrite|replace) (?:it|(?:this |that |the |my )?(?:message|draft)) (?:to say|to|with|as) (.+)", phrase, re.I | re.S)
+    if match:
+        return "edit", (unquote(match[1]),)
+    match = re.fullmatch(r"replace (.+?) with (.+?) in (?:the |my |that )?(?:message|draft)[.!?]?", phrase, re.I | re.S)
+    if match:
+        return "replace", (unquote(match[1]), unquote(match[2]))
+    if re.fullmatch(r"(?:chat\s*)?box\s*,\s*.+", phrase, re.I | re.S):
+        return "fragment", ()
+    return None
+
+
 def contains_insertion(before, after, body, selected=""):
     """Verify insertion at any caret while allowing repeated characters near it."""
     if after is None:
@@ -96,6 +116,7 @@ def contains_insertion(before, after, body, selected=""):
 class InputBoxDrafts:
     def __init__(self):
         self.pending = None
+        self.remembered = None
         self.choice = None
         self.lock = threading.Lock()
 
@@ -241,8 +262,7 @@ class InputBoxDrafts:
             comtypes.CoUninitialize()
 
     def _handle(self, text):
-        import win32gui
-        reply = text.lower().strip(" .!?")
+        reply = re.sub(r"^(?:hey )?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I).lower().strip(" .!?")
         if self.choice:
             choices, resume, started = self.choice
             self.choice = None
@@ -259,27 +279,96 @@ class InputBoxDrafts:
                     if by_title or reply == str(index + 1) or (
                             index < len(ordinals) and reply in {ordinals[index], "the " + ordinals[index]}):
                         return resume(value)
-        if self.pending and reply in {"yes", "send", "yes send it", "yes, send it", "send it", "no", "cancel", "don't send"}:
-            hwnd, element_id, value, identity, created, app = self.pending
-            self.pending = None
-            if reply in {"no", "cancel", "don't send"}:
-                return "I left the draft in place."
-            current_target = self._field(app, right_side=app == "antigravity")
-            field = current_target[1] if current_target and current_target[0] == hwnd else None
-            if (not field or tuple(field.GetRuntimeId()) != element_id or time.monotonic() - created > 180 or win32gui.GetForegroundWindow() != hwnd
-                    or self._identity(hwnd, field) != identity or not field.CurrentHasKeyboardFocus
-                    or self._value(field) != value):
-                return "The draft or its target changed. I left it unsent."
-            import pyautogui
-            pyautogui.press("enter")
-            return "I pressed Enter in the verified input box."
+        action = draft_action(text)
+        if self.pending and reply in {"no", "cancel", "don't send"}:
+            self.remembered, self.pending = self.pending, None
+            return "I left the draft in place."
+        if self.pending and reply in {"yes", "send", "yes send it", "yes, send it"}:
+            action = ("approve", ())
+        if action:
+            return self._manage_draft(*action)
 
         request = parse_request(text)
         if not request:
             return None
         app, body = request
-        self.pending = None
+        self.remembered = self.pending = None
         return self._insert(app, body, text)
+
+    def _manage_draft(self, action, args):
+        import win32gui
+        import pyautogui
+        import pyperclip
+        if action == "fragment":
+            return "I heard part of a command. Say type into the input box, followed by your text."
+        if action == "current" or (action in {"clear", "edit", "replace"} and not (self.pending or self.remembered)):
+            target = self._field("")
+            self.pending = self.remembered = None
+            if target:
+                hwnd, field = target
+                label = f"{field.CurrentName} {field.CurrentAutomationId}".lower()
+                value = self._value(field)
+                if value and value.strip() and any(word in label for word in ("message", "chat", "prompt", "ask anything")):
+                    self.pending = hwnd, tuple(field.GetRuntimeId()), value, self._identity(hwnd, field), time.monotonic(), ""
+                    if action == "current":
+                        return "I found the text in the focused chat box. Should I send it?"
+            if not self.pending:
+                return "Focus the chat composer containing your message and repeat the command."
+
+        draft = self.pending or self.remembered
+        if not draft:
+            return "I have no verified chat draft. Focus its composer and say send the message in this chat box."
+        hwnd, element_id, value, identity, created, app = draft
+        self.pending = self.remembered = None
+        if action == "approve" and time.monotonic() - created > 180:
+            return "Approval expired. I left the draft unsent."
+        if win32gui.GetForegroundWindow() != hwnd:
+            from modules.system.gui_interactor import focus_window_by_hwnd
+            if not win32gui.IsWindow(hwnd) or not focus_window_by_hwnd(hwnd):
+                return "I could not return to the draft window. I left it unsent."
+        target = self._field(app, right_side=app == "antigravity")
+        field = target[1] if target and target[0] == hwnd else None
+        def active():
+            return (win32gui.GetForegroundWindow() == hwnd and field.CurrentHasKeyboardFocus
+                    and tuple(field.GetRuntimeId()) == element_id and self._identity(hwnd, field) == identity)
+        if not field or not active() or self._value(field) != value:
+            return "The draft or its target changed. I left it unsent."
+        if action in {"send", "approve"}:
+            pyautogui.press("enter")
+            return "I pressed Enter in the verified input box."
+        replacement = args[0] if action == "edit" else ""
+        if action == "replace":
+            old, new = args
+            if not old or value.count(old) != 1:
+                self.remembered = draft
+                return "I could not identify one exact occurrence in the draft. The message is unchanged."
+            replacement = value.replace(old, new, 1)
+        clipboard = pyperclip.paste() if replacement else None
+        try:
+            if replacement:
+                pyperclip.copy(replacement)
+            if not active() or self._value(field) != value:
+                return "The chat field changed before editing."
+            pyautogui.hotkey("ctrl", "a")
+            if not active() or self._value(field) != value:
+                return "The chat field changed before editing."
+            if replacement:
+                pyautogui.hotkey("ctrl", "v")
+            else:
+                pyautogui.press("backspace")
+            deadline = time.monotonic() + 2
+            while active() and time.monotonic() < deadline:
+                current = self._value(field)
+                if current == replacement or (not replacement and current == "\n"):
+                    if not replacement:
+                        return "I cleared the chat draft."
+                    self.pending = hwnd, element_id, replacement, identity, time.monotonic(), app
+                    return "I verified the edited draft. Should I send it?"
+                time.sleep(.06)
+        finally:
+            if replacement and pyperclip.paste() == replacement:
+                pyperclip.copy(clipboard)
+        return "I could not verify the edit. I left the message unsent."
 
     def _insert(self, app, body, text, choice=None):
         import win32gui

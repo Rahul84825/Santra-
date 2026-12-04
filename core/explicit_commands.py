@@ -3,13 +3,19 @@ import re
 
 REASONING_PREFIX = re.compile(r"^(?:(?:hey )?santra[, ]+)?(?:(?:api|search|reason)\s*[:*]+\s*|reason with nemotron\b[, :]*)(?P<prompt>.+)$", re.I | re.S)
 
+_IDE = r"(?:anti[- ]?gravity|integravity)"
+_CHAT = r"(?:chats?|chat ?(?:box|panel|bot|board|window)|agent panel)"
+_PANEL = re.compile(
+    rf"(?:(?P<verb>open|show|expand|bring up|close|clues|hide|collapse|dismiss) )?"
+    rf"(?:the |my )?(?:{_IDE}(?:'s)? )?(?:right[- ]side )?{_CHAT}"
+    rf"(?: (?:in|on|of|for) {_IDE})?", re.I)
+
 # Each named capture is passed unchanged to the existing execution handler.
 _COMMANDS = (
     (r"(?:snap|slide|move|put|place|change) (?:the )?(?P<target>chrome|antigravity)(?: window)? (?:on|to|in) (?:the )?(?P<side>left|right)(?:[- ]?(?:side|half))?(?: of (?:the |my )?screen)?", "desktop.position", "position"),
-    (r"(?:split|arrange) chrome and antigravity(?: side by side)?", "desktop.split", "split"),
+    (r"(?:split|arrange) chrome and antigravity(?: side[- ]by[- ]side)?", "desktop.split", "split"),
     (r"(?:switch|change) to antigravity(?: and (?:make it )?half(?: screen)?)? and (?:slide|move|put|snap) (?:the )?chrome (?:on|to) (?:the )?left(?:[- ]?(?:side|half))?", "desktop.split", "split"),
     (r"(?:put|place|slide|snap|move) (?:the )?chrome (?:on |to )?(?:the )?left(?:[- ]?(?:side|half))? and (?:(?:put|place|slide|snap|move) )?(?:the )?antigravity (?:on |to )?(?:the )?right(?:[- ]?(?:side|half))?", "desktop.split", "split"),
-    (r"(?P<verb>open|show|close|hide) (?:the )?(?:antigravity(?:'s)? (?:right[- ]side )?chat(?: ?box| panel)?|(?:right[- ]side )?chat(?: ?box| panel)? in antigravity)", "desktop.agent_panel", "set_visibility"),
     (r"what (?:are|is) (?:your|ur) capabilities|what can you do", "help", "show_help"),
     (r"open (?:my open )?chat\s*gpt(?: tab)? (?:in|on) (?:a |the )?chrome(?: tab| window)?", "browser.open_chatgpt", "open"),
     (r"search for (?P<query>.+?) in (?P<browser>chrome)", "web_search", "search"),
@@ -58,6 +64,13 @@ _COMMANDS = (
 
 def explicit_command(text):
     phrase = re.sub(r"^(?:hey\s+)?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I)
+    panel_phrase = re.sub(r"[,\s]+", " ", phrase.strip(" .!?")).strip()
+    panel = _PANEL.fullmatch(panel_phrase)
+    if panel:
+        verb = (panel["verb"] or "").lower()
+        return dict(intent="desktop.agent_panel", action="set_visibility", confidence=1.0,
+                    verb=("ask" if not verb else "show" if verb in {"open", "show", "expand", "bring up"} else "hide"),
+                    raw_text=text)
     for pattern, name, action in _COMMANDS:
         match = re.fullmatch(pattern, phrase, re.IGNORECASE)
         if not match:

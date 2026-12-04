@@ -30,6 +30,10 @@ def agent_panel(hwnd, visible):
 
 def run_layout(intent, node, chosen=None):
     import win32api, win32con, win32gui
+    verb = (chosen or {}).get("panel_verb", node.get("verb", "")).lower()
+    if intent == "desktop.agent_panel" and verb == "ask":
+        return {"success": False, "message": "Open or close the Antigravity chat box?",
+                "choices": [(v, {"panel_verb": v}) for v in ("open", "close")]}
     requests = ([("chrome", "left"), ("antigravity", "right")] if intent == "desktop.split"
                 else [(node.get("target") or "antigravity", node.get("side"))])
     targets = []
@@ -42,7 +46,7 @@ def run_layout(intent, node, chosen=None):
             return result
         targets.append((name, side, result["hwnd"]))
     if intent == "desktop.agent_panel":
-        return agent_panel(targets[0][2], node["verb"].lower() in {"open", "show"})
+        return agent_panel(targets[0][2], verb in {"open", "show"})
     monitor = win32api.MonitorFromWindow(targets[0][2], win32con.MONITOR_DEFAULTTONEAREST)
     left, top, right, bottom = win32api.GetMonitorInfo(monitor)["Work"]
     middle = (left + right) // 2

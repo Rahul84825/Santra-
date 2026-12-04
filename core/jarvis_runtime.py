@@ -759,8 +759,8 @@ class JarvisRuntime:
         try:
             t0_whisper = time.time()
             text = self.transcriber.transcribe(wav_path)
-            from core.input_box_drafts import parse_request
-            if evolution_collector and text and not parse_request(text):
+            from core.input_box_drafts import parse_request, draft_action
+            if evolution_collector and text and not (parse_request(text) or draft_action(text)):
                 try:
                     text = evolution_collector.apply_known_aliases(text)
                 except Exception as ae:
@@ -1238,8 +1238,8 @@ class JarvisRuntime:
 
         self._active_utterance_id = utterance_id
 
-        from core.input_box_drafts import parse_request
-        if evolution_collector and text and not parse_request(text):
+        from core.input_box_drafts import parse_request, draft_action
+        if evolution_collector and text and not (parse_request(text) or draft_action(text)):
             try:
                 text = evolution_collector.apply_known_aliases(text)
             except Exception as ae:
@@ -1296,7 +1296,10 @@ class JarvisRuntime:
         if os.name == "nt":
             from core.input_box_drafts import InputBoxDrafts
             drafts = getattr(self, "_input_box_drafts", None)
-            if (drafts and (drafts.pending or drafts.choice)) or parse_request(text):
+            followup = draft_action(text)
+            if followup and followup[0] == "send" and text.lower().strip(" .!?") == "send it" and not (drafts and (drafts.pending or drafts.remembered)):
+                followup = None
+            if (drafts and (drafts.pending or drafts.choice)) or parse_request(text) or followup:
                 if drafts is None:
                     self._input_box_drafts = drafts = InputBoxDrafts()
                 try:

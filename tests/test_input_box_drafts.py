@@ -6,6 +6,36 @@ from modules.system import gui_interactor, screen_perception
 
 
 class InputBoxRequests(unittest.TestCase):
+    def test_layout_and_panel_transcripts_route_offline(self):
+        from core.explicit_commands import explicit_command
+        for phrase, intent, verb in [
+            ("Split Chrome and Antigravity side-by-side.", "desktop.split", None),
+            ("Slide Chrome on the left side.", "desktop.position", None),
+            ("Santra, Clues, ChatBox, in Antigravity.", "desktop.agent_panel", "hide"),
+            ("Open Antigravity Chatboard.", "desktop.agent_panel", "show"),
+            ("Chatbox.", "desktop.agent_panel", "ask"),
+        ]:
+            with self.subTest(phrase=phrase):
+                node = explicit_command(phrase)
+                self.assertEqual((node["intent"], node.get("verb")), (intent, verb))
+
+    def test_no_keeps_explicit_reference_but_external_edits_invalidate_it(self):
+        import time
+        drafts = InputBoxDrafts()
+        field = MagicMock(CurrentHasKeyboardFocus=True)
+        field.GetRuntimeId.return_value = [2]
+        drafts.pending = 7, (2,), "original", "conversation", time.monotonic(), "chatgpt"
+        drafts.handle("No")
+        self.assertIsNone(drafts.pending)
+        self.assertIsNotNone(drafts.remembered)
+        with patch.object(drafts, "_field", return_value=(7, field)), \
+             patch.object(drafts, "_identity", return_value="conversation"), \
+             patch.object(drafts, "_value", return_value="manually changed"), \
+             patch("win32gui.GetForegroundWindow", return_value=7), patch("pyautogui.press") as press:
+            self.assertIn("unsent", drafts.handle("send that message"))
+            self.assertIsNone(drafts.remembered)
+            press.assert_not_called()
+
     def test_file_editor_and_notebook_payloads(self):
         for command, target in [
             ("Open Antigravity and type 'Alpha and Beta!' in the open file", "antigravity editor"),
