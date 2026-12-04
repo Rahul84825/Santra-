@@ -551,6 +551,12 @@ class CommandExecutor:
                 message = res.get("message", "")
                 outcome = CommandOutcome.SUCCESS
 
+            elif intent in {"desktop.position", "desktop.split", "desktop.agent_panel"}:
+                from core.workspace_interaction.window_layout import run_layout
+                res = run_layout(intent, intent_node)
+                success, message = res["success"], res["message"]
+                outcome = CommandOutcome.SUCCESS if success else CommandOutcome.EXECUTION_FAILED
+
             elif intent in ("desktop.list_windows", "desktop.switch_window"):
                 from core.workspace_interaction import application_manager
                 windows = intent_node.get("windows")
@@ -1544,7 +1550,7 @@ class CommandExecutor:
             "pending_confirmation": False
         }
 
-        if intent in {"desktop.switch_window", "browser.open_chatgpt"} and 'res' in locals() and res.get("choices"):
+        if intent in {"desktop.switch_window", "browser.open_chatgpt", "desktop.position", "desktop.split", "desktop.agent_panel"} and 'res' in locals() and res.get("choices"):
             result["choices"] = res["choices"]
 
         # 4. Record Action in History and Observability Tracking

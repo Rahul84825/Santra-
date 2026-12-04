@@ -1,13 +1,20 @@
 """Explicit desktop command forms whose verbs also occur in unrelated commands."""
 import re
 
+REASONING_PREFIX = re.compile(r"^(?:(?:hey )?santra[, ]+)?(?:(?:api|search|reason)\s*[:*]+\s*|reason with nemotron\b[, :]*)(?P<prompt>.+)$", re.I | re.S)
+
 # Each named capture is passed unchanged to the existing execution handler.
 _COMMANDS = (
+    (r"(?:snap|slide|move|put|place|change) (?:the )?(?P<target>chrome|antigravity)(?: window)? (?:on|to|in) (?:the )?(?P<side>left|right)(?:[- ]?(?:side|half))?(?: of (?:the |my )?screen)?", "desktop.position", "position"),
+    (r"(?:split|arrange) chrome and antigravity(?: side by side)?", "desktop.split", "split"),
+    (r"(?:switch|change) to antigravity(?: and (?:make it )?half(?: screen)?)? and (?:slide|move|put|snap) (?:the )?chrome (?:on|to) (?:the )?left(?:[- ]?(?:side|half))?", "desktop.split", "split"),
+    (r"(?:put|place|slide|snap|move) (?:the )?chrome (?:on |to )?(?:the )?left(?:[- ]?(?:side|half))? and (?:(?:put|place|slide|snap|move) )?(?:the )?antigravity (?:on |to )?(?:the )?right(?:[- ]?(?:side|half))?", "desktop.split", "split"),
+    (r"(?P<verb>open|show|close|hide) (?:the )?(?:antigravity(?:'s)? (?:right[- ]side )?chat(?: ?box| panel)?|(?:right[- ]side )?chat(?: ?box| panel)? in antigravity)", "desktop.agent_panel", "set_visibility"),
     (r"what (?:are|is) (?:your|ur) capabilities|what can you do", "help", "show_help"),
     (r"open (?:my open )?chat\s*gpt(?: tab)? (?:in|on) (?:a |the )?chrome(?: tab| window)?", "browser.open_chatgpt", "open"),
     (r"search for (?P<query>.+?) in (?P<browser>chrome)", "web_search", "search"),
     (r"what (?:apps|applications|windows) are open", "desktop.list_windows", "list"),
-    (r"switch to (?:the )?(?P<target>antigravity|chrome)(?: window)?", "desktop.switch_window", "switch"),
+    (r"(?:switch|change) to (?:the )?(?P<target>antigravity|chrome)(?: window)?", "desktop.switch_window", "switch"),
     (r"(?P<action>start|stop|pause|resume) voice typing", "typing.{action}", None),
     (r"open (?:chrome|browser) for page inspection", "open_browser", "inspect_browser"),
     (r"what is (?:my active window|this app)", "desktop.get_context", None),

@@ -76,6 +76,11 @@ def focus_window_by_hwnd(hwnd: int) -> bool:
             if cur_thread != fg_thread:
                 user32.AttachThreadInput(cur_thread, fg_thread, False)
         time.sleep(0.08)
+        if user32.GetForegroundWindow() == hwnd:
+            return True
+        import uiautomation as auto
+        with auto.UIAutomationInitializerInThread():
+            auto.ControlFromHandle(hwnd).SetFocus()
         return user32.GetForegroundWindow() == hwnd
     except Exception as e:
         logger.debug(f"[GUI_INTERACTOR] focus_window_by_hwnd notice: {e}")
@@ -146,13 +151,14 @@ def type_into_input_box(
     target_hwnd = None
 
     if auto_locate and runtime is not None and os.name == "nt":
-        from core.input_box_drafts import InputBoxDrafts
+        from core.input_box_drafts import InputBoxDrafts, VERIFIED_WRITING
         drafts = getattr(runtime, "_input_box_drafts", None)
         if drafts is None:
             runtime._input_box_drafts = drafts = InputBoxDrafts()
         message = drafts.handle("type into the input box " + text)
-        verified = drafts.pending is not None
-        return {"success": verified, "requires_confirmation": verified, "text": text,
+        approval = drafts.pending is not None
+        verified = approval or message in {VERIFIED_WRITING, "I verified the text in the file editor."}
+        return {"success": verified, "requires_confirmation": approval, "text": text,
                 "input_box_found": verified, "message": message}
 
     # Normalize spoken programming syntax and acoustic punctuation

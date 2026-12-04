@@ -3,6 +3,8 @@ import re
 import time
 import threading
 
+VERIFIED_WRITING = "I verified the text in the editor."
+
 _COMMAND = re.compile(
     r"^(?:(?P<launch>open|launch)\s+)?(?:(?P<app>chrome(?:\s+chat\s*gpt)?|chat\s*gpt(?:\s+(?:in|on)\s+chrome)?|antigravity)"
     r"\s*[, ]*(?:and\s+)?(?:on (?:the )?right side (?:in (?:the )?chat\s?box )?)?)?"
@@ -11,6 +13,28 @@ _COMMAND = re.compile(
 
 def parse_request(text):
     text = re.sub(r"^(?:hey\s+)?(?:santra|jarvis)\b[, :]+", "", text.strip(), flags=re.I)
+    named = re.fullmatch(r"open ([\w .-]+?) and (?:write|type) (.+?) into its focused field[.!?]?", text, re.I | re.S)
+    if named:
+        return "field in " + named[1].lower().strip(), unquote(named[2])
+    document = re.fullmatch(r"(?:open )?(?:my |the )?(notepad|onenote|notebook|antigravity)(?:\s+and|,)?\s+(?:type|write)\s+(.+)", text, re.I | re.S)
+    if document and document[1].lower() in {"notepad", "onenote", "notebook"}:
+        return document[1].lower(), unquote(document[2])
+    chat = re.fullmatch(r"(?:write|type) (.+?) (?:in|into) (?:the )?(?:antigravity(?:'s)? (?:right[- ]side )?chat(?: ?box)?|(?:right[- ]side )?chat ?box in antigravity)[.!?]?", text, re.I | re.S)
+    if chat:
+        return "antigravity", unquote(chat[1])
+    editor = r"(?:the |my )?(?:(?:open|current|middle|active|file) )?(?:file|editor)(?: in antigravity)?"
+    if document and document[1].lower() == "antigravity":
+        payload = re.fullmatch(rf"(.+?)\s+in(?:to)? {editor}[.!?]?", document[2], re.I | re.S)
+        if not payload:
+            payload = re.fullmatch(rf"in(?:to)? {editor}[:,]?\s+(.+)", document[2], re.I | re.S)
+        if payload:
+            return "antigravity editor", unquote(payload[1])
+        text = "antigravity type " + document[2]
+    targeted = re.fullmatch(rf"(?:write|type) (.+?) (?:in|into) ({editor}|(?:the )?(?:focused field|focused input|notebook cell|focused cell))[.!?]?", text, re.I | re.S)
+    if targeted:
+        destination = targeted[2].lower()
+        if "antigravity" in destination or "field" in destination or "input" in destination or "cell" in destination:
+            return ("antigravity editor" if "antigravity" in destination else "focused field"), unquote(targeted[1])
     suffix = re.fullmatch(r"type\s+(.+?)\s+(?:into|in)\s+(?:my |the )?(?:open )?chat\s*gpt tab[.!?]?", text, re.I | re.S)
     if suffix:
         text = "chatgpt type " + suffix[1]
@@ -33,13 +57,40 @@ def parse_request(text):
     if body.lower() in {"into the input box", "in the input box", "into the chatbox"}:
         body = ""
     if app == "antigravity":
-        body = re.sub(r"\s+in(?:to)? (?:the )?right[- ]side chat\s?box[.!?]?$", "", body, flags=re.I)
+        body = re.sub(r"\s+in(?:to)? (?:the )?(?:right[- ]side chat\s?box|chat\s?box on the right)[.!?]?$", "", body, flags=re.I)
     if not app:
         body = re.sub(r"\s+in this app[.!?]?$", "", body, flags=re.I)
+    return app, unquote(body)
+
+
+def unquote(body):
+    body = body.strip()
     pairs = {"(": ")", "'": "'", '"': '"', "\u2018": "\u2019", "\u201c": "\u201d"}
     if body and body[0] in pairs and body.endswith(pairs[body[0]]):
         body = body[1:-1]
-    return app, body
+    return body
+
+
+def contains_insertion(before, after, body, selected=""):
+    """Verify insertion at any caret while allowing repeated characters near it."""
+    if after is None:
+        return False
+    if selected:
+        start = before.find(selected)
+        while start >= 0:
+            if after == before[:start] + body + before[start + len(selected):]:
+                return True
+            start = before.find(selected, start + 1)
+        return False
+    if len(after) != len(before) + len(body):
+        return False
+    prefix = next((i for i, ch in enumerate(before) if ch != after[i]), len(before))
+    start = after.find(body, max(0, prefix - len(body)), prefix + len(body))
+    while 0 <= start <= prefix:
+        if after[:start] + after[start + len(body):] == before:
+            return True
+        start = after.find(body, start + 1, prefix + len(body))
+    return False
 
 
 class InputBoxDrafts:
@@ -69,6 +120,17 @@ class InputBoxDrafts:
         if app == "antigravity" and "antigravity" not in title:
             return None
         root = uia.ElementFromHandle(hwnd)
+        if app == "focused field":
+            field = uia.GetFocusedElement()
+            if field and field.CurrentIsEnabled and not field.CurrentIsPassword and not field.CurrentIsOffscreen:
+                value = field.GetCurrentPattern(module.UIA_ValuePatternId)
+                is_text = field.CurrentControlType in {module.UIA_EditControlTypeId, module.UIA_DocumentControlTypeId} or field.CurrentAriaRole in {"textbox", "searchbox", "combobox"}
+                if is_text and "address and search" not in field.CurrentName.lower() and value and not value.QueryInterface(module.IUIAutomationValuePattern).CurrentIsReadOnly:
+                    ancestor = field
+                    while ancestor:
+                        if uia.CompareElements(ancestor, root):
+                            return hwnd, field
+                        ancestor = uia.RawViewWalker.GetParentElement(ancestor)
         win_rect = win32gui.GetWindowRect(hwnd)
         win_height = max(1, win_rect[3] - win_rect[1])
 
@@ -88,15 +150,34 @@ class InputBoxDrafts:
             try:
                 if element.CurrentIsPassword or element.CurrentIsOffscreen or not element.CurrentIsEnabled:
                     continue
+                value = element.GetCurrentPattern(module.UIA_ValuePatternId)
+                if value and value.QueryInterface(module.IUIAutomationValuePattern).CurrentIsReadOnly:
+                    continue
                 name = f"{element.CurrentName or ''} {element.CurrentAutomationId or ''}".lower()
                 if any(word in name for word in ignore_words):
                     continue
                 bounds = element.CurrentBoundingRectangle
                 el_h = bounds.bottom - bounds.top
                 el_w = bounds.right - bounds.left
-                if el_w < 20 or el_h < 12:
+                if app != "antigravity editor" and (el_w < 20 or el_h < 12):
                     continue
                 ctype = element.CurrentControlType
+                if app == "antigravity editor":
+                    if ctype == module.UIA_EditControlTypeId:
+                        ancestor = element
+                        while ancestor:
+                            if ancestor.CurrentAutomationId == "workbench.parts.editor":
+                                if "edit-context" in element.CurrentClassName or "inputarea" in element.CurrentClassName:
+                                    candidates.append(element)
+                                break
+                            ancestor = uia.RawViewWalker.GetParentElement(ancestor)
+                    continue
+                if app in {"notepad", "onenote", "focused field"}:
+                    if element.CurrentHasKeyboardFocus and (ctype == module.UIA_EditControlTypeId or
+                            element.CurrentAriaRole == "textbox" or
+                            (ctype == module.UIA_DocumentControlTypeId and element.CurrentFrameworkId != "Chrome")):
+                        candidates.append(element)
+                    continue
                 # Skip Chrome/Electron outer RootWebArea document containers covering most of the window
                 if ctype == module.UIA_DocumentControlTypeId and el_h > win_height * 0.55 and "prompt-textarea" not in name:
                     continue
@@ -204,22 +285,48 @@ class InputBoxDrafts:
         import win32gui
         if not body:
             return "What would you like me to type?"
+        if app == "antigravity" and not re.search(r"chat\s?box|right[- ]side|antigravity(?:'s)? chat\b", text, re.I):
+            self.remember_choices([("file editor", "antigravity editor"), ("chat box", "antigravity")],
+                                  lambda destination: self._insert(destination, body, "right-side chat box"))
+            return "Where in Antigravity: the file editor or the chat box?"
         if app == "chrome":
             self.remember_choices([("address bar", "address"), ("ChatGPT composer", "chatgpt")],
                                   lambda destination: self._insert(destination, body, text))
             return "Where in Chrome: the address bar or the ChatGPT composer?"
+        if app == "notebook":
+            from core.workspace_interaction import application_manager
+            windows = [w for w in application_manager.get_application_windows("") if w["title"] and
+                       re.search(r"onenote|jupyter|\.ipynb\b|\bnotebook\b", w["title"], re.I)]
+            if choice is None and len(windows) > 1:
+                choices = [(w["title"], (w["hwnd"], w["pid"], w["title"])) for w in windows]
+                self.remember_choices(choices, lambda selected: self._insert(app, body, text, selected))
+                return "Which notebook: " + " or ".join(title for title, _ in choices) + "?"
+            if not windows:
+                return "Which notebook app? Say open OneNote and write your text, or focus a notebook cell and say write your text into the notebook cell."
+            result = application_manager.switch_visible_window("", choice, windows)
+            if not result["success"]:
+                return result["message"]
+            app = "focused field"
         expected_hwnd = win32gui.GetForegroundWindow()
         expected_identity = None
-        if app:
-            if "chatgpt" in app:
+        if app and app != "focused field":
+            if app in {"chatgpt", "chrome chatgpt"}:
                 from core.workspace_interaction import browser_interaction_manager
                 result = browser_interaction_manager.open_or_focus_chatgpt(choice)
             else:
                 from core.workspace_interaction import application_manager
-                app_name = "chrome" if app == "address" else app
+                if app.startswith("field in "):
+                    app_name = app.removeprefix("field in ")
+                else:
+                    app_name = "chrome" if app == "address" else app.split()[0]
                 if not choice and not any(w["title"] for w in application_manager.get_application_windows(app_name)):
                     from modules.system.app_control import launch_application
-                    launch_application(app_name)
+                    started = launch_application(app_name)
+                    if not started.get("success"):
+                        return started["message"]
+                    deadline = time.monotonic() + 5
+                    while not any(w["title"] for w in application_manager.get_application_windows(app_name)) and time.monotonic() < deadline:
+                        time.sleep(.15)
                 result = application_manager.switch_visible_window(app_name, choice)
             if not result.get("success"):
                 if result.get("choices"):
@@ -227,6 +334,13 @@ class InputBoxDrafts:
                 return result.get("message") or "I could not open the requested application."
             expected_hwnd = result.get("hwnd")
             expected_identity = result.get("identity")
+            if app.startswith("field in "):
+                app = "focused field"
+        if app == "antigravity":
+            from core.workspace_interaction.window_layout import agent_panel
+            panel = agent_panel(expected_hwnd, True)
+            if not panel["success"]:
+                return panel["message"]
         if app == "address":
             from core.workspace_interaction.chrome_accessibility import ChromeWindow
             chrome = ChromeWindow(expected_hwnd)
@@ -240,6 +354,10 @@ class InputBoxDrafts:
                 return "The text is in the Chrome address bar."
             return "I could not verify the text in the Chrome address bar."
         deadline = time.monotonic() + (12 if app else 1)
+        if expected_hwnd and app in ("", "focused field") and "antigravity" in win32gui.GetWindowText(expected_hwnd).lower():
+            editor = self._field("antigravity editor")
+            if editor and editor[0] == expected_hwnd and editor[1].CurrentHasKeyboardFocus:
+                app = "antigravity editor"
         while True:
             right_side = app == "antigravity" or text.lower().rstrip(".!?").endswith("chat box on the right")
             target = self._field(app, right_side=right_side)
@@ -290,31 +408,101 @@ class InputBoxDrafts:
         import pyperclip
         import pyautogui
         before = self._value(field)
+        caret_before = self._editor_position(hwnd) if app == "antigravity editor" and before == "" else None
+        writing = app in {"antigravity editor", "notepad", "onenote", "focused field"}
+        if not app:
+            descriptor = f"{field.CurrentName} {field.CurrentAutomationId}".lower()
+            writing = not any(hint in descriptor for hint in ("message", "prompt", "chat", "ask anything"))
         if before is None:
             return "Windows accessibility could not read the value of this input box."
-        if before == body:
+        selected = self._selection(field) if writing and before else ""
+        if not writing and before == body:
             self.pending = hwnd, tuple(field.GetRuntimeId()), body, identity, time.monotonic(), app
             return "Your exact draft is already in the input box. Should I send it?"
         # Chromium exposes the placeholder paragraph in an empty contenteditable as one LF.
-        if before and not ("chatgpt" in app and before == "\n"):
+        if not writing and before and not ("chatgpt" in app and before == "\n"):
             return "The input box already contains a different draft. I left it in place."
+        def still_focused():
+            return (hwnd == win32gui.GetForegroundWindow() and field.CurrentHasKeyboardFocus
+                    and self._identity(hwnd, field) == identity)
+
         clipboard = pyperclip.paste()
         pyperclip.copy(body)
         try:
-            if hwnd != win32gui.GetForegroundWindow() or not field.CurrentHasKeyboardFocus or self._identity(hwnd, field) != identity:
+            if not still_focused():
                 return "The input box lost focus. I paused typing."
             pyautogui.hotkey("ctrl", "v")
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 current = self._value(field)
-                if current == body and hwnd == win32gui.GetForegroundWindow() and field.CurrentHasKeyboardFocus and self._identity(hwnd, field) == identity:
+                if writing and contains_insertion(before, current, body, selected) and still_focused():
+                    return VERIFIED_WRITING
+                if not writing and current == body and still_focused():
                     self.pending = hwnd, tuple(field.GetRuntimeId()), current, identity, time.monotonic(), app
                     return "Your draft is in the input box. Should I send it?"
                 time.sleep(.08)
+            if caret_before and self._value(field) == "" and self._editor_position(hwnd) not in (None, caret_before):
+                if still_focused() and pyperclip.paste() == body:
+                    return self._verify_editor_paste(hwnd, body, clipboard, still_focused)
         finally:
             if pyperclip.paste() == body:
                 pyperclip.copy(clipboard)
         return "I could not verify the draft in the input box. Please check the field."
+
+    def _verify_editor_paste(self, hwnd, body, clipboard, still_in_file):
+        """Read back the inserted range when Monaco exposes only its caret through UIA."""
+        import pyautogui
+        import pyperclip
+        import win32api, win32con
+        # Chromium distinguishes physical Shift and the extended cursor key.
+        win32api.keybd_event(win32con.VK_LSHIFT, 0x2A, 0, 0)
+        try:
+            for offset in range(0, len(body), 32):
+                if not still_in_file():
+                    return "The editor changed during verification."
+                for _ in body[offset:offset+32]:
+                    win32api.keybd_event(win32con.VK_LEFT, 0x4B, win32con.KEYEVENTF_EXTENDEDKEY, 0)
+                    win32api.keybd_event(win32con.VK_LEFT, 0x4B, win32con.KEYEVENTF_EXTENDEDKEY | win32con.KEYEVENTF_KEYUP, 0)
+        finally:
+            win32api.keybd_event(win32con.VK_LSHIFT, 0x2A, win32con.KEYEVENTF_KEYUP, 0)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and still_in_file() and "selected" not in (self._editor_position(hwnd) or ""):
+            time.sleep(.05)
+        if still_in_file() and "selected" in (self._editor_position(hwnd) or ""):
+            pyperclip.copy("")
+            pyautogui.hotkey("ctrl", "c")
+            copied = pyperclip.paste()
+            deadline = time.monotonic() + 1
+            while not copied and time.monotonic() < deadline and still_in_file():
+                time.sleep(.04)
+                copied = pyperclip.paste()
+            if still_in_file():
+                pyautogui.press("right")
+                if copied.replace("\r\n", "\n") == body.replace("\r\n", "\n"):
+                    if pyperclip.paste() == copied:
+                        pyperclip.copy(clipboard)
+                    return "I verified the text in the file editor."
+            if pyperclip.paste() == copied:
+                pyperclip.copy(clipboard)
+        return "I could not verify the inserted text in the file editor."
+
+    @staticmethod
+    def _selection(field):
+        import comtypes.client
+        module = comtypes.client.GetModule("UIAutomationCore.dll")
+        try:
+            pattern = field.GetCurrentPattern(module.UIA_TextPatternId).QueryInterface(module.IUIAutomationTextPattern)
+            ranges = pattern.GetSelection()
+            return ranges.GetElement(0).GetText(-1) if ranges.Length == 1 else ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _editor_position(hwnd):
+        from core.workspace_interaction.chrome_accessibility import ChromeWindow
+        window = ChromeWindow(hwnd)
+        return next((button.CurrentName for button in window.controls(window.api.UIA_ButtonControlTypeId)
+                     if re.match(r"Ln \d+, Col \d+", button.CurrentName)), None)
 
     @staticmethod
     def _identity(hwnd, field):
@@ -327,6 +515,8 @@ class InputBoxDrafts:
         uia = comtypes.client.CreateObject(module.CUIAutomation, interface=module.IUIAutomation)
         ancestor = field
         while ancestor:
+            if "editor-instance" in ancestor.CurrentClassName.split():
+                return hwnd, tuple(ancestor.GetRuntimeId()), ancestor.CurrentName.removesuffix(", preview")
             if ancestor.CurrentControlType == module.UIA_DocumentControlTypeId and ancestor.CurrentName:
                 return hwnd, tuple(ancestor.GetRuntimeId()), ancestor.CurrentName
             ancestor = uia.RawViewWalker.GetParentElement(ancestor)

@@ -6,6 +6,29 @@ from modules.system import gui_interactor, screen_perception
 
 
 class InputBoxRequests(unittest.TestCase):
+    def test_file_editor_and_notebook_payloads(self):
+        for command, target in [
+            ("Open Antigravity and type 'Alpha and Beta!' in the open file", "antigravity editor"),
+            ("Write 'Alpha and Beta!' into the middle editor in Antigravity", "antigravity editor"),
+            ("Open Notepad and write 'Alpha and Beta!'", "notepad"),
+            ("Write 'Alpha and Beta!' into the notebook cell", "focused field"),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(parse_request(command), (target, "Alpha and Beta!"))
+
+    def test_insertion_readback_preserves_surrounding_text(self):
+        from core.input_box_drafts import contains_insertion
+        self.assertTrue(contains_insertion("left right", "left new right", "new "))
+        self.assertTrue(contains_insertion("aaaa", "aaabaa", "ab"))
+        self.assertFalse(contains_insertion("old", "new", "new"))
+
+    def test_reasoning_prefix_preserves_query_and_browser_search(self):
+        from core.ai.intelligence_router import intelligence_router
+        for prefix in ["api: ", "search** ", "reason with Nemotron "]:
+            req = intelligence_router.route(prefix + "Compare ABC and DEF.")
+            self.assertEqual((req.action, req.target), ("answer_with_nemotron", "Compare ABC and DEF."))
+        self.assertEqual(intelligence_router.route("search for ABC in Chrome").intent, "WEB_SEARCH")
+
     def test_named_drafts_preserve_raw_payload(self):
         for command, app in [
             ("Santra, ChatGPT, type ‘Alpha and Beta!’", "chatgpt"),

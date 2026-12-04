@@ -1358,7 +1358,10 @@ class JarvisRuntime:
             return
 
         # 3. Multi-command clause splitting & Agentic multi-step planning
-        chained_commands = self.normalizer.split_chained_commands(text)
+        from core.explicit_commands import explicit_command, REASONING_PREFIX
+        layout = explicit_command(text) if " and " in text.lower() else None
+        single_request = (layout and layout["intent"] == "desktop.split") or REASONING_PREFIX.fullmatch(text.strip())
+        chained_commands = [text] if single_request else self.normalizer.split_chained_commands(text)
         if len(chained_commands) > 1:
             logger.info(f"[UTTERANCE {utterance_id}][MULTI_COMMAND] Planning and executing {len(chained_commands)} sub-commands via MultiStepPlanner: {chained_commands}")
             task = self.multi_step_planner.plan(text)
@@ -1445,6 +1448,16 @@ class JarvisRuntime:
         req = intelligence_router.route(text, session_context=self.conversation_manager.get_context(), normalized=normalized, ai_mode=self.ai_mode)
         routing_ms = (time.time() - t0_route) * 1000
         normalized_text = req.normalized_text
+        if req.action == "answer_with_nemotron":
+            manager = self.conversation_manager.provider_manager
+            answer = manager.generate_response([{"role": "user", "content": "nemotron: " + req.target}],
+                                               context={"required_provider": "nvidia", "force_fresh": True},
+                                               is_cancelled=_check_cancelled)
+            message = answer or "Nemotron did not return an answer. Check the NVIDIA provider and cloud privacy settings."
+            self.response_manager.conversation(message, speak=speak)
+            self._update_status("STANDBY", uid)
+            self._update_speech_text(message)
+            return {"success": bool(answer), "action": req.action, "message": message}
         if req.intent != "CORRECTION":
             self._last_raw_transcript = raw_full_text or text
             self._last_normalized_transcript = normalized_text or text
@@ -2511,6 +2524,12 @@ class JarvisRuntime:
         if result.get("choices"):
             from core.workspace_interaction import application_manager, browser_interaction_manager
             def resume(selection):
+                if intent in {"desktop.position", "desktop.split", "desktop.agent_panel"}:
+                    from core.workspace_interaction.window_layout import run_layout
+                    layout_result = run_layout(intent, intent_node, selection)
+                    if layout_result.get("choices"):
+                        self._input_box_drafts.remember_choices(layout_result["choices"], resume)
+                    return layout_result["message"]
                 if intent == "browser.open_chatgpt":
                     return browser_interaction_manager.open_or_focus_chatgpt(selection)["message"]
                 return application_manager.switch_visible_window(intent_node["target"], selection)["message"]
@@ -2597,7 +2616,7 @@ class JarvisRuntime:
             self.response_manager.success(message, spoken_text=spoken, speak=speak)
         else:
             spoken = self.response_registry.get_failure_response(intent_node, outcome, message)
-            if intent in {"browser.open_chatgpt", "desktop.switch_window", "desktop.list_windows"}:
+            if intent in {"browser.open_chatgpt", "desktop.switch_window", "desktop.list_windows", "desktop.position", "desktop.split", "desktop.agent_panel"}:
                 spoken = message
             self.response_manager.failure(message, spoken_text=spoken, speak=speak)
 

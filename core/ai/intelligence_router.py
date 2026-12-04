@@ -89,6 +89,12 @@ class IntelligenceRouter:
         clean_no_punct = re.sub(r"[^\w\s]", "", clean).strip()
 
         # Step 0: Explicit Model Prefix Routing (e.g. 'nvidia:', 'nemotron:')
+        from core.explicit_commands import REASONING_PREFIX
+        reasoning = REASONING_PREFIX.fullmatch(raw_text.strip())
+        if reasoning:
+            return StructuredRequest(raw_text, normalized, MODE_REASONING, LAYER_3,
+                                     intent="NEMOTRON_REASONING", action="answer_with_nemotron",
+                                     target=reasoning["prompt"].strip(), confidence=1.0)
         if any(raw_clean.startswith(pref) for pref in ["nvidia:", "nemotron:"]):
             elapsed_ms = (time.perf_counter() - t0) * 1000
             logger.info(f"[ROUTER] Classified as LAYER 3 NEMOTRON (Explicit Prefix, Latency={elapsed_ms:.2f}ms)")

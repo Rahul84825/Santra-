@@ -189,7 +189,7 @@ class ProviderManager:
             explicit_prov_key = explicit_prov_cfg
 
         if explicit_prov_key == "local":
-            if req_capability != "text":
+            if req_capability != "text" or ctx.get("required_provider") not in (None, "local"):
                 return None
             return self._providers["local"].generate_response(messages, context=ctx)
         if explicit_prov_key == "none":
@@ -225,6 +225,8 @@ class ProviderManager:
             if act and act.is_available() and self.active_provider_key not in seen_keys:
                 candidates.append((self.active_provider_key, act))
 
+        if ctx.get("required_provider"):
+            candidates = [(key, provider) for key, provider in candidates if key == ctx["required_provider"]]
         if not candidates:
             logger.info(f"[ProviderManager] No eligible AI provider available for capability '{req_capability}'.")
             return None
